@@ -37,3 +37,4 @@ BASELINE_METRICS = f"{OUTPUTS}/baseline_metrics_v1.csv"
 # T10 additions
 LGBM_PREDICTIONS = f"{OUTPUTS}/lgbm_predictions_v1.parquet"
 LGBM_METRICS = f"{OUTPUTS}/lgbm_metrics_v1.csv"
+LGBM_MODEL = f"{OUTPUTS}/lgbm_model_v1.txt"
