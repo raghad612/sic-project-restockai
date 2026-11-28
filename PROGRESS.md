@@ -5,18 +5,26 @@ Newest first. Each entry: done, decisions, open issues.
 
 ## 2026-11-28
 
-**Done:** T10 point forecast (Issue #34). Owners: Fatima and Zahraa. Reused baseline scoring, compared feature sets and configurations on validation, refit one global LightGBM model, and saved predictions, metrics and the model in restockai-work/outputs. Reported the final comparison and error analysis in `notes/results.md`.
+**Done:** T10 LightGBM point forecast (Issue #34). Owners: Fatima and Zahraa. Added `src/evaluate.py` (shared scoring) and `src/lgbm.py` (feature sets, NaN rule, train, predict, refit, main with `--overwrite`). `src/baseline.py` now imports `src/evaluate.py`. Saved `lgbm_predictions_v1.parquet` (374,738 rows), `lgbm_metrics_v1.csv` and `lgbm_model_v1.txt` in restockai-work/outputs. Results in `notes/results.md`. Check notebook: `notebooks/05_lgbm_check_fatima_zahraa.ipynb` (saved-artifact checks PASS).
 
 **Decisions:**
-- (a) Use set B with categorical store_nbr and fill missing onpromotion with 0. The missing-value pattern reveals zero sales on filled rows.
-- (b) Use config 5 (regression_l1, learning rate 0.10, 1,500 trees), selected by count-family validation WAPE within the five-minute limit.
-- (c) Use fit-only validation predictions and refit once on fit plus validation for test, excluding flagged rows. The fit-only run reached the tree cap before early stopping.
-- (d) Count-family WAPE improved from 59.237007% to 40.991724% on validation and from 59.087923% to 41.661813% on test.
+- (a) Leakage audit of `src/features.py` (list: Zahraa, verdicts: Fatima): holiday flags, lags and rolling means are safe because they use only past days or the calendar. `fill_after_last_train` is built from sales after TRAIN_END, so it is not a feature; it is only used to drop rows from fit.
+- (a2) Columns not used as features. From the issue: `item_nbr` (cold start, overfitting risk). From our audit: `unit_sales` and `target` (they are the answer), `is_filled` and `is_return` (they reveal the answer), `date` (already split into calendar columns).
+- (b) `.gitignore`: added `*.7z`, `*.h5`, `*.pt`, `outputs/*.txt` (not bare `*.txt`, so `requirements.txt` stays tracked).
+- (c) Test rows per family match the baseline for all 14 families (232,327 scored, 165,512 count-family); PREPARED FOODS has 0 test rows; 3 WAPE values match `notes/results.md`.
+- (d) Scoring moved to `src/evaluate.py`; the baseline rerun reproduces T9 metrics and all 374,738 predictions exactly.
+- (e) onpromotion NaN set to 0 in one function for fit, validation and test. All NaN rows have target 0 (fit 126,093; validation 12,893).
+- (f) Feature set B (store_nbr as category) chosen: validation count-family WAPE 41.097 vs 42.209 for set A.
+- (g) onpromotion ablation: NaN kept gives 40.157 (0.94 points lower), which is the leak, so NaN to 0 stays.
+- (h) Step 5 chosen settings (config 5 of 6): regression_l1, learning_rate 0.1, n_estimators 1500, other values as the starting ones; validation count-family WAPE 40.992, 4.69 minutes. Config 2 (lr 0.1, 2000 trees) was 0.17 points better but over the 5-minute limit. Total tuning 19.4 minutes.
+- (i) Step 7: the fit-only model used all 1,500 trees (no early stop), so the refit on fit + validation (flagged rows out) used 1,500 trees. Count-family WAPE: validation 40.991724% (baseline 59.237007%), test 41.661813% (baseline 59.087923%).
 
 **Open:**
-- Run the notebook's artifact checks against the saved Drive files and complete Leen's PR review before Raghad merges.
-- T8 flagged zeros can still affect subsequent lag and rolling features.
-
+- Leen's PR review, then Raghad merges.
+- Validation is used for early stopping and is not fully fresh (item selection and EDA used data to 2017-04-30).
+- Flagged zeros still count in the lags and rolling means of later rows (from T8).
+- Room to improve: every regression_l1 run hit its tree cap without early stopping, so the model was still improving. More or bigger trees would likely lower WAPE further, but the issue's limits (6 configs, one fit under 5 minutes, tuning under 30 minutes) stopped us. Suggest a follow-up if Raghad allows a longer fit.
+  
 **For report section 2.2 Training Methodology:** The date split is chronological. Config selection used the validation period. The model refit on data through 2017-04-30 with a fixed 1,500 trees before the final test run. Validation is not fully fresh because item selection and EDA also used data through 2017-04-30.
 
 **For report section 3.3 Modeling / 3.5 Testing:** One global LightGBM point model beat the lag_7 baseline on validation and test count-family MAE and WAPE under the shared scoring rules. The headline uses count units, with kg and mixed results reported per family.
