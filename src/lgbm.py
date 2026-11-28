@@ -44,11 +44,11 @@ def prepare(data, fill_promo=True):
     return data
 
 
-def train(fit, validation, features, params):
+def train(fit, validation, features, params, fill_promo=True):
     """Step 3: fit on fit rows, early stopping on scored validation rows."""
     assert not fit["fill_after_last_train"].any(), "flagged rows in fit"
-    fit = prepare(fit)
-    validation = eligible_rows(prepare(validation))
+    fit = prepare(fit, fill_promo)
+    validation = eligible_rows(prepare(validation, fill_promo))
     model = lgb.LGBMRegressor(**params)
     model.fit(
         fit[features], fit["target"],
@@ -58,9 +58,9 @@ def train(fit, validation, features, params):
     return model
 
 
-def predict(model, data, features):
+def predict(model, data, features, fill_promo=True):
     """Predict the scored rows, clipped at 0 because demand is never negative."""
-    data = eligible_rows(prepare(data))
+    data = eligible_rows(prepare(data, fill_promo))
     data["prediction"] = model.predict(data[features]).clip(0, None)
     return data
 
