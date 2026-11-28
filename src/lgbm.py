@@ -1,9 +1,14 @@
 """T10: LightGBM point forecast."""
 
-import lightgbm as lgb
+import argparse
+import os
 
-from src.config import SEED
-from src.evaluate import eligible_rows
+import lightgbm as lgb
+import pandas as pd
+
+from src.config import FEATURES, LGBM_METRICS, LGBM_PREDICTIONS, SEED
+from src.evaluate import eligible_rows, score_period
+from src.split import split_by_date
 
 SET_A = [
     "lag_1", "lag_7", "lag_14", "roll_mean_7", "roll_mean_28",
@@ -58,3 +63,49 @@ def predict(model, data, features):
     data = eligible_rows(prepare(data))
     data["prediction"] = model.predict(data[features]).clip(0, None)
     return data
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Allow replacing existing output files",
+    )
+    args = parser.parse_args()
+
+    if not os.path.isfile(FEATURES):
+        raise FileNotFoundError(FEATURES)
+
+    for path in (LGBM_PREDICTIONS, LGBM_METRICS):
+        if os.path.exists(path) and not args.overwrite:
+            raise FileExistsError(
+                f"{path} already exists. Use --overwrite to replace it."
+            )
+
+    df = pd.read_parquet(FEATURES)
+    fit, validation, _ = split_by_date(df)    # test is scored only in step 7
+
+    model = train(fit, validation, SET_B, START_PARAMS)
+    print("Best iteration:", model.best_iteration_)
+
+    scored = predict(model, validation, SET_B)
+    metrics = score_period(scored, "validation")
+    print(metrics.to_string(index=False))
+
+    # same columns and types as the baseline predictions (prepare made store_nbr a category)
+    predictions = scored[
+        ["date", "store_nbr", "item_nbr", "prediction", "target"]
+    ].reset_index(drop=True)
+    predictions["store_nbr"] = predictions["store_nbr"].astype(df["store_nbr"].dtype)
+
+    os.makedirs(os.path.dirname(LGBM_METRICS), exist_ok=True)
+    predictions.to_parquet(LGBM_PREDICTIONS, index=False)
+    metrics.to_csv(LGBM_METRICS, index=False)
+
+    print(f"\nPredictions saved to: {LGBM_PREDICTIONS} ({len(predictions):,} rows)")
+    print(f"Metrics saved to: {LGBM_METRICS}")
+
+
+if __name__ == "__main__":
+    main()
