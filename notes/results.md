@@ -219,17 +219,34 @@ LightGBM reduced count-family WAPE from 59.237007% to 40.991724% on validation (
 
 The pre-model test check matched eligible rows per family with the T9 metrics. Baseline test WAPE spot checks matched the T9 results to four decimals for BEVERAGES (60.5068%), GROCERY I (59.7214%) and CLEANING (82.3925%). The baseline rerun through the shared scorer reproduced the stored metrics and all 374,738 predictions.
 
+## Step 0a leakage audit of src/features.py
+
+Feature list by Zahraa, verdicts by Fatima. The table covers every feature built with groupby, merge or rolling over dates.
+
+| Feature | Operation | Uses future dates? | Verdict |
+|---|---|---|---|
+| hol_national_dayoff, hol_national_shopping | groupby date + merge on date | No, the holiday calendar is known in advance | Safe |
+| hol_local | merge on store city and date | No, known in advance | Safe |
+| lag_1, lag_7, lag_14 | merge on date shifted forward by k days | No, past days only | Safe |
+| roll_mean_7, roll_mean_28 | groupby store-item + rolling, closed="left" | No, today and later excluded | Safe |
+| fill_after_last_train | groupby max date + merge | Yes, built from sales after TRAIN_END | Not a feature, used only to drop rows from fit |
+
+No feature was found unsafe, so work continued without escalation.
+
+
 ## Features, tuning and final refit
 
 The feature audit kept lag and rolling inputs based on earlier dates. T8's flagged zero-filled rows can still contribute to later lags and rolling means. The input excludes `item_nbr` for cold-start and overfitting reasons. The audit also excluded `unit_sales` and `target` because they contain the answer, `is_filled` and `is_return` because they reveal it, and `fill_after_last_train` because it uses sales after TRAIN_END and is only used as a filter. Calendar columns represent `date`.
 
 With the starting settings, set A had validation count-family WAPE of 42.208500% and set B had 41.097179%. Set B adds categorical `store_nbr` to the 17 features in set A. Config 5 achieved the lowest WAPE within the five-minute limit (40.991724% in 4.69 minutes, including prediction). Config 2 reached 40.819590% in 5.84 minutes. The six configurations took 19.4 minutes in total. Configs 1, 2 and 5 hit their tree caps, and config 6 stopped at 335 trees. The final fit-only run reached the 1,500-tree cap while still improving.
 
-Config 5 used `regression_l1`, learning rate 0.10, 31 leaves, 100 minimum child samples, feature and bagging fractions of 0.8, bagging frequency 1 and seed 42. The fit-only run used 50-round early stopping and supplied the validation forecasts and the tree count. The final model refit once with 1,500 trees on fit plus validation, excluding flagged rows, and produced the test forecasts. Predictions were clipped at zero.
+Config 5 used `regression_l1`, learning rate 0.10, 31 leaves, 100 minimum child samples, feature and bagging fractions of 0.8, bagging frequency 1 and seed 42. The fit-only run used 50-round early stopping and supplied the validation forecasts and the tree count. The final model refit once with 1,500 trees on fit plus validation, excluding flagged rows, and produced the test forecasts. Predictions were clipped at zero. Validation was used for early stopping and for choosing the configuration, so validation results are slightly optimistic. The single test run is the honest check.
 
 With set B and the starting settings, validation WAPE was 41.097179% with missing `onpromotion` mapped to 0 and 40.157152% with NaN kept, a gain of 0.940027 percentage points from retaining leaked information. All 159,307 missing promotion values corresponded to zero-filled rows with target 0. The final model maps NaN to 0 consistently.
 
 Item selection and EDA used data through 2017-04-30, so validation overlaps those upstream activities.
+
+Every regression_l1 run hit its tree cap without early stopping, so the model was still improving. More or larger trees would likely lower WAPE further, but the issue's limits (6 configs, one fit under 5 minutes, tuning under 30 minutes) stopped tuning. Config 2 (2,000 trees) was already 0.17 points better than config 5. A follow-up with a longer fit is suggested if Raghad allows it.
 
 ## Top 10 gain importances (refit model)
 
