@@ -3,6 +3,24 @@
 Newest first. Each entry: done, decisions, open issues.
 
 
+## 2026-11-28
+
+**Done:** T10 point forecast (Issue #34). Owners: Fatima and Zahraa. Reused baseline scoring, compared feature sets and configurations on validation, refit one global LightGBM model, and saved predictions, metrics and the model in restockai-work/outputs. Reported the final comparison and error analysis in `notes/results.md`.
+
+**Decisions:**
+- (a) Use set B with categorical store_nbr and fill missing onpromotion with 0. The missing-value pattern reveals zero sales on filled rows.
+- (b) Use config 5 (regression_l1, learning rate 0.10, 1,500 trees), selected by count-family validation WAPE within the five-minute limit.
+- (c) Use fit-only validation predictions and refit once on fit plus validation for test, excluding flagged rows. The fit-only run reached the tree cap before early stopping.
+- (d) Count-family WAPE improved from 59.237007% to 40.991724% on validation and from 59.087923% to 41.661813% on test.
+
+**Open:**
+- Run the notebook's artifact checks against the saved Drive files and complete Leen's PR review before Raghad merges.
+- T8 flagged zeros can still affect subsequent lag and rolling features.
+
+**For report section 2.2 Training Methodology:** The date split is chronological. Config selection used the validation period. The model refit on data through 2017-04-30 with a fixed 1,500 trees before the final test run. Validation is not fully fresh because item selection and EDA also used data through 2017-04-30.
+
+**For report section 3.3 Modeling / 3.5 Testing:** One global LightGBM point model beat the lag_7 baseline on validation and test count-family MAE and WAPE under the shared scoring rules. The headline uses count units, with kg and mixed results reported per family.
+
 ## 2026-11-23
 
 **Done:** T9 baseline implementation and evaluation (Issue #31). Owner: Nour. Implemented `src/split.py`, `src/metrics.py`, and `src/baseline.py`. Ran the seven-day naive baseline on `features_v1.parquet` using the existing `lag_7` feature. Saved `baseline_predictions_v1.parquet` (374,738 rows) and `baseline_metrics_v1.csv` (31 rows) in restockai-work/outputs. Documented the methodology and results in `notes/results.md`.
