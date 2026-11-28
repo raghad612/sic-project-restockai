@@ -21,9 +21,10 @@ Newest first. Each entry: done, decisions, open issues.
 
 **Open:**
 - Leen's PR review, then Raghad merges.
+- Set B with starting values hit 2000 trees without early stopping and took over 5 minutes.
 - Validation is used for early stopping and is not fully fresh (item selection and EDA used data to 2017-04-30).
 - Flagged zeros still count in the lags and rolling means of later rows (from T8).
-- Room to improve: every regression_l1 run hit its tree cap without early stopping, so the model was still improving. More or bigger trees would likely lower WAPE further, but the issue's limits (6 configs, one fit under 5 minutes, tuning under 30 minutes) stopped us. Suggest a follow-up if Raghad allows a longer fit.
+- Room to improve: every regression_l1 run hit its tree cap without early stopping, so the model was still improving. More trees or bigger trees would likely lower WAPE further, but the issue's limits (6 configs, one fit under 5 minutes, tuning under 30 minutes) stopped us. Config 2 (2000 trees) was already 0.17 points better. Suggest a follow-up if Raghad allows a longer fit.
   
 **For report section 2.2 Training Methodology:** The date split is chronological. Config selection used the validation period. The model refit on data through 2017-04-30 with a fixed 1,500 trees before the final test run. Validation is not fully fresh because item selection and EDA also used data through 2017-04-30.
 
