@@ -1,6 +1,6 @@
 # T13 results: small MLP (deep model)
 
-Status: PROVISIONAL. All numbers are from `dl_metrics_v1.csv` (restockai-work/outputs). They are re-scored with `src/evaluate.py` after T10 merges. No comparison with LightGBM here: that is T14.
+Status: OFFICIAL. All numbers are from `dl_metrics_v1.csv` (restockai-work/outputs). They were re-scored with `src/evaluate.py` after T10 merged: same row counts, largest difference 7.1e-15 in WAPE (floating-point rounding). No comparison with LightGBM here: that is T14.
 
 ## 1. What was built
 
@@ -112,7 +112,7 @@ Test WAPE (45.98%) is higher than validation WAPE (42.12%). Three things differ 
 - Validation is not fully fresh: item selection and EDA used data to 2017-04-30. Validation was also used to choose the config and the best epoch, so the validation numbers are optimistic.
 - A and C were practically tied. Only 3 configurations were tried, with one seed each.
 - The upstream limitation from T8 still holds: flagged future-dependent filled rows can influence later lag features, including the first test rows.
-- All numbers are provisional until they are re-scored with `src/evaluate.py` after T10 merges.
+- The numbers were re-scored with `src/evaluate.py` after T10 merged and match the saved file (largest difference 1.8e-15 in MAE and 7.1e-15 in WAPE).
 
 ## 10. Files (restockai-work/outputs)
 
