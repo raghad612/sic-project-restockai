@@ -212,3 +212,137 @@ def train_refit(config_dict, X, y, card, n_numeric, epochs, max_minutes=BUDGET_R
     minutes = (time.time() - t0) / 60
     assert len(hist.history["loss"]) == epochs, "training stopped early: do not use this model"
     return model, hist, minutes
+
+# ---- T13 final run (Raghad): validation run, frozen refit, one test scoring, five files. ----
+import argparse
+
+CHOSEN_CONFIG = "C"      # chosen on validation count-family WAPE (A 42.3768, B 48.4828, C 42.1239)
+FROZEN_EPOCHS = 5        # best epoch of config C in the validation run, counted from 1
+
+
+def default_paths():
+    """The four protected output files. The run log is handled separately (append only)."""
+    return {"predictions": config.DL_PREDICTIONS, "metrics": config.DL_METRICS,
+            "model": config.DL_MODEL, "history": config.DL_HISTORY}
+
+
+def run_final(overwrite=False, paths=None, run_log=None,
+              config_name=CHOSEN_CONFIG, frozen_epochs=FROZEN_EPOCHS):
+    """Run everything and write the five files.
+    Pitfalls: leakage (stats recomputed from refit rows only), scored rows must equal the
+    baseline's, test scored once, and no silent overwrite."""
+    paths = paths or default_paths()
+    run_log = run_log or config.DL_RUN_LOG
+
+    # 1) Refuse BEFORE any training if a protected file exists and --overwrite was not given.
+    existing = [p for p in paths.values() if os.path.exists(p)]
+    if existing and not overwrite:
+        raise FileExistsError("Output files already exist, nothing was run. "
+                              "Use --overwrite to replace them: " + ", ".join(existing))
+    if existing:
+        print("WARNING: --overwrite given, replacing:", existing)
+    for p in list(paths.values()) + [run_log]:
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+
+    # 2) Tables and key check against the baseline.
+    df = pd.read_parquet(config.FEATURES)
+    fit_df, val_df, test_df, refit_df = make_tables(df)
+    bp = pd.read_parquet(config.BASELINE_PREDICTIONS)
+    bm = pd.read_csv(config.BASELINE_METRICS)
+    scored = pd.concat([val_df[KEYS], test_df[KEYS]], ignore_index=True)
+    assert not scored.duplicated().any(), "duplicate scored keys"
+    merged = scored.merge(bp[KEYS], on=KEYS, how="outer", indicator=True)
+    assert len(merged) == len(bp) and (merged["_merge"] == "both").all(), "scored keys differ from baseline"
+    print("tables:", len(fit_df), len(val_df), len(test_df), len(refit_df))
+
+    # 3) Validation run: statistics from fit rows only, early stopping on validation.
+    stats = fit_prep(fit_df)
+    X_fit, y_fit = apply_prep(fit_df, stats)
+    X_val, y_val = apply_prep(val_df, stats)
+    card = cardinalities(stats)
+    n_numeric = X_fit["numeric"].shape[1]
+    model_v, hist_v, best_epoch, min_v = train_validation_run(
+        CONFIGS[config_name], X_fit, y_fit, X_val, y_val, card, n_numeric)
+    print("validation run: best epoch", best_epoch, "| frozen epochs for the refit:", frozen_epochs)
+    if best_epoch != frozen_epochs:
+        print("WARNING: best epoch differs from the frozen one. GPU runs are not perfectly "
+              "repeatable. The refit still uses", frozen_epochs, "as decided; note it in results-dl.md.")
+    val_pred = to_units(model_v, X_val)
+    val_metrics = score_predictions(val_df, val_pred, "validation")
+
+    # 4) Refit on fit + validation: statistics, vocabularies and cardinalities recomputed.
+    stats_r = fit_prep(refit_df)
+    X_refit, y_refit = apply_prep(refit_df, stats_r)
+    X_test, _ = apply_prep(test_df, stats_r)
+    card_r = cardinalities(stats_r)
+    n_numeric_r = X_refit["numeric"].shape[1]
+    model_r, hist_r, min_r = train_refit(
+        CONFIGS[config_name], X_refit, y_refit, card_r, n_numeric_r, frozen_epochs)
+
+    # 5) Test scored once.
+    test_pred = to_units(model_r, X_test)
+    test_metrics = score_predictions(test_df, test_pred, "test")
+
+    final = pd.concat([predictions_table(val_df, val_pred),
+                       predictions_table(test_df, test_pred)], ignore_index=True)
+    metrics = pd.concat([val_metrics, test_metrics], ignore_index=True)
+    assert len(final) == len(bp) and final.isna().sum().sum() == 0 and (final["prediction"] >= 0).all()
+    assert list(metrics.columns) == list(bm.columns), "metrics layout differs from the baseline"
+    assert list(zip(metrics["period"], metrics["family"])) == list(zip(bm["period"], bm["family"]))
+    total_min = min_v + min_r
+    assert total_min < BUDGET_TOTAL_MIN, "time budget exceeded"
+    print("training minutes: validation", round(min_v, 2), "| refit", round(min_r, 2),
+          "| total", round(total_min, 2), "of", BUDGET_TOTAL_MIN)
+
+    # 6) Write the files.
+    final.to_parquet(paths["predictions"], index=False)
+    metrics.to_csv(paths["metrics"], index=False)
+    model_r.save(paths["model"])
+
+    import matplotlib.pyplot as plt
+    vl = hist_v.history["val_loss"]
+    fig, ax = plt.subplots(1, 2, figsize=(11, 4), sharey=True)
+    e1 = list(range(1, len(vl) + 1))
+    ax[0].plot(e1, hist_v.history["loss"], marker="o", label="fit loss")
+    ax[0].plot(e1, vl, marker="o", label="validation loss")
+    ax[0].axvline(best_epoch, color="gray", linestyle="--", label=f"best epoch {best_epoch}")
+    ax[0].set_title(f"Config {config_name}, validation run (early stopping)")
+    ax[0].set_xlabel("epoch")
+    ax[0].set_ylabel("L1 loss on log1p(target)")
+    ax[0].legend()
+    rl = hist_r.history["loss"]
+    e2 = list(range(1, len(rl) + 1))
+    ax[1].plot(e2, rl, marker="o", color="tab:green", label="fit loss (fit + validation rows)")
+    ax[1].set_xticks(e2)
+    ax[1].set_title(f"Config {config_name}, final refit (frozen at {frozen_epochs} epochs)")
+    ax[1].set_xlabel("epoch")
+    ax[1].legend()
+    plt.tight_layout()
+    fig.savefig(paths["history"], dpi=120)
+    plt.close(fig)
+
+    # Run log: append only, so the A/B/C comparison rows are never lost.
+    ov = val_metrics[val_metrics["family"] == "COUNT_OVERALL"].iloc[0]
+    rows = [{"run": f"{config_name}_script_val", "best_epoch": best_epoch, "epochs_run": len(vl),
+             "val_loss": min(vl), "val_count_MAE": ov["MAE"], "val_count_WAPE": ov["WAPE_percent"],
+             "minutes": round(min_v, 2)},
+            {"run": f"{config_name}_script_refit", "best_epoch": frozen_epochs, "epochs_run": len(rl),
+             "val_loss": float("nan"), "val_count_MAE": float("nan"), "val_count_WAPE": float("nan"),
+             "minutes": round(min_r, 2)}]
+    pd.DataFrame(rows).to_csv(run_log, mode="a", header=not os.path.exists(run_log), index=False)
+
+    for p in list(paths.values()) + [run_log]:
+        print("written:", p)
+    return metrics
+
+
+def main():
+    parser = argparse.ArgumentParser(description="T13 final MLP run: validation, refit, test, files.")
+    parser.add_argument("--overwrite", action="store_true",
+                        help="replace existing output files (default: stop if any exists)")
+    args = parser.parse_args()
+    run_final(overwrite=args.overwrite)
+
+
+if __name__ == "__main__":
+    main()
