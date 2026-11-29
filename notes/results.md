@@ -263,16 +263,40 @@ Every regression_l1 run hit its tree cap without early stopping, so the model wa
 | lag_7 | 346,982 |
 | weekday | 332,338 |
 
-## Test errors by store and item
+## Errors by store and item, validation vs test
 
-Count-family WAPE was 0.670089 percentage points higher on test than on validation. The table shows selected high-WAPE test groups and their absolute error totals. Store 39 led all stores in both test WAPE and total absolute error. Item 1157329 had more absolute error than item 264299 despite its lower WAPE. Item 1463814 had only four scored rows and 11 units sold. These test aggregates locate large errors within the test period. A store or item attribution for the change from validation would require corresponding validation breakdowns.
+Count families only. Test count-family WAPE was 0.670089 points higher than validation. Store 39 shows the largest change: its WAPE rose from 44.39% to 55.16% (+10.77 points), and it has the largest test absolute error of all stores. Store 40 rose by 2.92 points; the other ten stores changed by less than 4 points, and seven of them were lower on test. Items need at least 100 scored rows in both periods so that small items do not distort the ranking; 159 count-family items qualify. Absolute errors are not comparable across periods because test covers 92 days and validation 56; compare WAPE instead.
 
-| Group | ID | Scored rows | Absolute error (units) | Sales (units) | Test WAPE (%) |
-|---|---:|---:|---:|---:|---:|
-| Store | 39 | 14,355 | 236,839.20 | 429,405 | 55.16 |
-| Store | 33 | 13,692 | 102,614.38 | 205,464 | 49.94 |
-| Store | 40 | 13,912 | 192,635.29 | 398,114 | 48.39 |
-| Item | 264299 | 1,104 | 38,386.91 | 43,081 | 89.10 |
-| Item | 812751 | 1,075 | 6,833.11 | 8,431 | 81.05 |
-| Item | 1463814 | 4 | 8.54 | 11 | 77.67 |
-| Item | 1157329 | 1,104 | 59,476.97 | 76,637 | 77.61 |
+### Stores
+
+| Store | Validation rows | Test rows | Validation WAPE (%) | Test WAPE (%) | Change (points) | Test absolute error (units) |
+|---:|---:|---:|---:|---:|---:|---:|
+| 39 | 8,857 | 14,355 | 44.39 | 55.16 | +10.77 | 236,839.20 |
+| 40 | 8,579 | 13,912 | 45.47 | 48.39 | +2.92 | 192,635.29 |
+| 44 | 8,224 | 13,462 | 31.85 | 29.95 | -1.89 | 171,431.40 |
+| 11 | 8,668 | 14,146 | 37.22 | 38.00 | +0.79 | 164,587.28 |
+| 28 | 8,621 | 14,135 | 44.11 | 42.07 | -2.04 | 143,560.18 |
+| 17 | 8,422 | 13,713 | 45.61 | 42.06 | -3.55 | 133,660.86 |
+| 31 | 8,704 | 14,155 | 40.96 | 41.29 | +0.34 | 121,804.72 |
+| 50 | 8,138 | 13,253 | 36.43 | 36.26 | -0.17 | 111,593.70 |
+| 36 | 8,676 | 14,241 | 47.39 | 46.15 | -1.24 | 110,046.44 |
+| 24 | 8,202 | 13,402 | 38.57 | 40.12 | +1.55 | 103,060.31 |
+| 33 | 8,459 | 13,692 | 53.32 | 49.94 | -3.38 | 102,614.38 |
+| 27 | 8,012 | 13,046 | 37.81 | 37.49 | -0.31 | 94,716.02 |
+
+### Items with the highest test WAPE (≥100 scored rows in both periods)
+
+| Item | Validation rows | Test rows | Validation WAPE (%) | Test WAPE (%) | Change (points) | Test absolute error (units) |
+|---:|---:|---:|---:|---:|---:|---:|
+| 264299 | 631 | 1,104 | 59.45 | 89.10 | +29.65 | 38,386.91 |
+| 812751 | 670 | 1,075 | 82.23 | 81.05 | -1.18 | 6,833.11 |
+| 1157329 | 669 | 1,104 | 63.07 | 77.61 | +14.54 | 59,476.97 |
+| 839363 | 672 | 1,100 | 39.89 | 74.40 | +34.51 | 33,453.94 |
+| 1114566 | 671 | 1,099 | 73.33 | 72.95 | -0.38 | 11,303.17 |
+| 1309297 | 612 | 928 | 57.02 | 72.80 | +15.78 | 10,682.29 |
+| 269029 | 672 | 432 | 51.97 | 71.59 | +19.62 | 3,459.98 |
+| 1037857 | 668 | 1,089 | 67.37 | 71.27 | +3.89 | 15,879.83 |
+| 1047772 | 668 | 1,102 | 83.76 | 68.74 | -15.02 | 7,239.53 |
+| 1958181 | 672 | 1,104 | 57.62 | 66.50 | +8.88 | 28,688.66 |
+
+The largest WAPE increases from validation to test are items 839363 (+34.51), 264299 (+29.65), 164647 (+24.87), 1463787 (+24.14) and 841842 (+21.91). Item 1157329 has the largest test absolute error among these items (59,476.97 units). Some items, such as 812751 and 1114566, were already hard on validation, while others, such as 839363, became much harder on test.
