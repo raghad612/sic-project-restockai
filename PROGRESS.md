@@ -18,6 +18,7 @@ Newest first. Each entry: done, decisions, open issues.
 - (g) onpromotion ablation: NaN kept gives 40.157 (0.94 points lower), which is the leak, so NaN to 0 stays.
 - (h) Step 5 chosen settings (config 5 of 6): regression_l1, learning_rate 0.1, n_estimators 1500, other values as the starting ones; validation count-family WAPE 40.992, 4.69 minutes. Config 2 (lr 0.1, 2000 trees) was 0.17 points better but over the 5-minute limit. Total tuning 19.4 minutes.
 - (i) Step 7: the fit-only model used all 1,500 trees (no early stop), so the refit on fit + validation (flagged rows out) used 1,500 trees. Count-family WAPE: validation 40.991724% (baseline 59.237007%), test 41.661813% (baseline 59.087923%).
+- (j) Error analysis compares validation and test by store and item (count families; items need ≥100 scored rows in both periods, 159 qualify). Store 39 rose most (44.39% to 55.16%). scikit-learn==1.6.1 added to requirements.txt (needed by LGBMRegressor).
 
 **Open:**
 - Leen's PR review, then Raghad merges.
