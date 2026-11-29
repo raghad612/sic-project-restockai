@@ -168,3 +168,135 @@ This potential selection bias is not corrected by T9.
 
 These limitations should be considered when interpreting
 the baseline and comparing later models.
+
+
+# T10 LightGBM point forecast
+
+One global LightGBM model predicts next-day sales per store-item. It uses the T9 chronological split and shared scoring in `src/evaluate.py`. Scoring excludes missing `lag_7` and rows flagged `fill_after_last_train`. There were 142,411 scored validation rows and 232,327 scored test rows. The count-family headline combines only count units. The baseline per-family values below are shown at the precision recorded in the T9 tables.
+
+LightGBM reduced count-family WAPE from 59.237007% to 40.991724% on validation (18.245283 percentage points) and from 59.087923% to 41.661813% on test (17.426110 points). MAE also improved on both splits. PREPARED FOODS had no test rows.
+
+## Validation comparison
+
+| Family | Unit | Rows | Baseline MAE | LightGBM MAE | Baseline WAPE (%) | LightGBM WAPE (%) |
+|---|---|---:|---:|---:|---:|---:|
+| BEVERAGES | count | 36,693 | 17.4447 | 12.451954 | 61.8312 | 44.134950 |
+| BREAD/BAKERY | count | 5,109 | 8.2331 | 5.971926 | 36.8754 | 26.747702 |
+| CLEANING | count | 5,612 | 10.9077 | 7.512373 | 68.2643 | 47.015166 |
+| DAIRY | count | 4,025 | 8.1391 | 5.750241 | 52.8132 | 37.312139 |
+| DELI | count | 3,302 | 9.7726 | 7.038593 | 49.1396 | 35.392326 |
+| EGGS | count | 1,792 | 24.5848 | 21.912950 | 47.8844 | 42.680296 |
+| FROZEN FOODS | mixed | 921 | 13.6280 | 11.119071 | 50.4483 | 41.160723 |
+| GROCERY I | count | 39,211 | 14.4701 | 9.389145 | 59.8505 | 38.834921 |
+| HOME CARE | count | 2,013 | 9.3532 | 6.263100 | 67.0967 | 44.929333 |
+| LIQUOR,WINE,BEER | count | 1,342 | 10.5298 | 7.549852 | 88.3077 | 63.316470 |
+| MEATS | kg | 1,733 | 20.0734 | 13.970152 | 35.7436 | 24.875852 |
+| PERSONAL CARE | count | 2,463 | 8.5733 | 5.613162 | 56.4146 | 36.936197 |
+| POULTRY | kg | 5,883 | 11.6885 | 8.937243 | 58.0042 | 44.351155 |
+| PREPARED FOODS | mixed | 671 | 8.0537 | 6.008789 | 44.0891 | 32.894654 |
+| PRODUCE | kg | 31,641 | 11.9332 | 8.751906 | 37.3120 | 27.364887 |
+| COUNT_OVERALL | count | 101,562 | 14.512524 | 10.042597 | 59.237007 | 40.991724 |
+
+## Test comparison
+
+| Family | Unit | Rows | Baseline MAE | LightGBM MAE | Baseline WAPE (%) | LightGBM WAPE (%) |
+|---|---|---:|---:|---:|---:|---:|
+| BEVERAGES | count | 57,902 | 16.8598 | 12.142082 | 60.5068 | 43.575731 |
+| BREAD/BAKERY | count | 8,514 | 8.5305 | 6.391695 | 36.8992 | 27.647521 |
+| CLEANING | count | 9,248 | 16.4462 | 12.059610 | 82.3925 | 60.416623 |
+| DAIRY | count | 6,543 | 7.5096 | 5.675060 | 47.0768 | 35.576512 |
+| DELI | count | 5,440 | 10.1096 | 7.363152 | 49.1571 | 35.802880 |
+| EGGS | count | 2,943 | 23.6884 | 21.821530 | 44.9995 | 41.453075 |
+| FROZEN FOODS | mixed | 1,793 | 11.4740 | 10.580208 | 50.9477 | 46.979062 |
+| GROCERY I | count | 65,388 | 14.1770 | 9.425873 | 59.7214 | 39.707140 |
+| HOME CARE | count | 3,311 | 7.7825 | 5.224678 | 70.5219 | 47.343689 |
+| LIQUOR,WINE,BEER | count | 2,176 | 10.8828 | 7.507576 | 85.2970 | 58.842654 |
+| MEATS | kg | 2,850 | 19.2873 | 14.771947 | 32.2288 | 24.683701 |
+| PERSONAL CARE | count | 4,047 | 10.0702 | 6.466559 | 62.0541 | 39.847986 |
+| POULTRY | kg | 9,948 | 12.2753 | 9.563379 | 57.3374 | 44.670060 |
+| PRODUCE | kg | 52,224 | 11.2951 | 8.770908 | 34.8522 | 27.063646 |
+| COUNT_OVERALL | count | 165,512 | 14.452076 | 10.189894 | 59.087923 | 41.661813 |
+
+The pre-model test check matched eligible rows per family with the T9 metrics. Baseline test WAPE spot checks matched the T9 results to four decimals for BEVERAGES (60.5068%), GROCERY I (59.7214%) and CLEANING (82.3925%). The baseline rerun through the shared scorer reproduced the stored metrics and all 374,738 predictions.
+
+## Step 0a leakage audit of src/features.py
+
+Feature list by Zahraa, verdicts by Fatima. The table covers every feature built with groupby, merge or rolling over dates.
+
+| Feature | Operation | Uses future dates? | Verdict |
+|---|---|---|---|
+| hol_national_dayoff, hol_national_shopping | groupby date + merge on date | No, the holiday calendar is known in advance | Safe |
+| hol_local | merge on store city and date | No, known in advance | Safe |
+| lag_1, lag_7, lag_14 | merge on date shifted forward by k days | No, past days only | Safe |
+| roll_mean_7, roll_mean_28 | groupby store-item + rolling, closed="left" | No, today and later excluded | Safe |
+| fill_after_last_train | groupby max date + merge | Yes, built from sales after TRAIN_END | Not a feature, used only to drop rows from fit |
+
+No feature was found unsafe, so work continued without escalation.
+
+
+## Features, tuning and final refit
+
+The feature audit kept lag and rolling inputs based on earlier dates. T8's flagged zero-filled rows can still contribute to later lags and rolling means. The input excludes `item_nbr` for cold-start and overfitting reasons. The audit also excluded `unit_sales` and `target` because they contain the answer, `is_filled` and `is_return` because they reveal it, and `fill_after_last_train` because it uses sales after TRAIN_END and is only used as a filter. Calendar columns represent `date`.
+
+With the starting settings, set A had validation count-family WAPE of 42.208500% and set B had 41.097179%. Set B adds categorical `store_nbr` to the 17 features in set A. Config 5 achieved the lowest WAPE within the five-minute limit (40.991724% in 4.69 minutes, including prediction). Config 2 reached 40.819590% in 5.84 minutes. The six configurations took 19.4 minutes in total. Configs 1, 2 and 5 hit their tree caps, and config 6 stopped at 335 trees. The final fit-only run reached the 1,500-tree cap while still improving.
+
+Config 5 used `regression_l1`, learning rate 0.10, 31 leaves, 100 minimum child samples, feature and bagging fractions of 0.8, bagging frequency 1 and seed 42. The fit-only run used 50-round early stopping and supplied the validation forecasts and the tree count. The final model refit once with 1,500 trees on fit plus validation, excluding flagged rows, and produced the test forecasts. Predictions were clipped at zero. Validation was used for early stopping and for choosing the configuration, so validation results are slightly optimistic. The single test run is the honest check.
+
+With set B and the starting settings, validation WAPE was 41.097179% with missing `onpromotion` mapped to 0 and 40.157152% with NaN kept, a gain of 0.940027 percentage points from retaining leaked information. All 159,307 missing promotion values corresponded to zero-filled rows with target 0. The final model maps NaN to 0 consistently.
+
+Item selection and EDA used data through 2017-04-30, so validation overlaps those upstream activities.
+
+Every regression_l1 run hit its tree cap without early stopping, so the model was still improving. More or larger trees would likely lower WAPE further, but the issue's limits (6 configs, one fit under 5 minutes, tuning under 30 minutes) stopped tuning. Config 2 (2,000 trees) was already 0.17 points better than config 5. A follow-up with a longer fit is suggested if Raghad allows it.
+
+## Top 10 gain importances (refit model)
+
+| Feature | Gain (rounded) |
+|---|---:|
+| roll_mean_28 | 7,672,963 |
+| roll_mean_7 | 5,989,304 |
+| family | 1,582,384 |
+| store_nbr | 1,166,348 |
+| class | 842,909 |
+| lag_14 | 672,703 |
+| lag_1 | 612,456 |
+| week_of_year | 392,449 |
+| lag_7 | 346,982 |
+| weekday | 332,338 |
+
+## Errors by store and item, validation vs test
+
+Count families only. Test count-family WAPE was 0.670089 points higher than validation. Store 39 shows the largest change: its WAPE rose from 44.39% to 55.16% (+10.77 points), and it has the largest test absolute error of all stores. Store 40 rose by 2.92 points; the other ten stores changed by less than 4 points, and seven of them were lower on test. Items need at least 100 scored rows in both periods so that small items do not distort the ranking; 159 count-family items qualify. Absolute errors are not comparable across periods because test covers 92 days and validation 56; compare WAPE instead.
+
+### Stores
+
+| Store | Validation rows | Test rows | Validation WAPE (%) | Test WAPE (%) | Change (points) | Test absolute error (units) |
+|---:|---:|---:|---:|---:|---:|---:|
+| 39 | 8,857 | 14,355 | 44.39 | 55.16 | +10.77 | 236,839.20 |
+| 40 | 8,579 | 13,912 | 45.47 | 48.39 | +2.92 | 192,635.29 |
+| 44 | 8,224 | 13,462 | 31.85 | 29.95 | -1.89 | 171,431.40 |
+| 11 | 8,668 | 14,146 | 37.22 | 38.00 | +0.79 | 164,587.28 |
+| 28 | 8,621 | 14,135 | 44.11 | 42.07 | -2.04 | 143,560.18 |
+| 17 | 8,422 | 13,713 | 45.61 | 42.06 | -3.55 | 133,660.86 |
+| 31 | 8,704 | 14,155 | 40.96 | 41.29 | +0.34 | 121,804.72 |
+| 50 | 8,138 | 13,253 | 36.43 | 36.26 | -0.17 | 111,593.70 |
+| 36 | 8,676 | 14,241 | 47.39 | 46.15 | -1.24 | 110,046.44 |
+| 24 | 8,202 | 13,402 | 38.57 | 40.12 | +1.55 | 103,060.31 |
+| 33 | 8,459 | 13,692 | 53.32 | 49.94 | -3.38 | 102,614.38 |
+| 27 | 8,012 | 13,046 | 37.81 | 37.49 | -0.31 | 94,716.02 |
+
+### Items with the highest test WAPE (≥100 scored rows in both periods)
+
+| Item | Validation rows | Test rows | Validation WAPE (%) | Test WAPE (%) | Change (points) | Test absolute error (units) |
+|---:|---:|---:|---:|---:|---:|---:|
+| 264299 | 631 | 1,104 | 59.45 | 89.10 | +29.65 | 38,386.91 |
+| 812751 | 670 | 1,075 | 82.23 | 81.05 | -1.18 | 6,833.11 |
+| 1157329 | 669 | 1,104 | 63.07 | 77.61 | +14.54 | 59,476.97 |
+| 839363 | 672 | 1,100 | 39.89 | 74.40 | +34.51 | 33,453.94 |
+| 1114566 | 671 | 1,099 | 73.33 | 72.95 | -0.38 | 11,303.17 |
+| 1309297 | 612 | 928 | 57.02 | 72.80 | +15.78 | 10,682.29 |
+| 269029 | 672 | 432 | 51.97 | 71.59 | +19.62 | 3,459.98 |
+| 1037857 | 668 | 1,089 | 67.37 | 71.27 | +3.89 | 15,879.83 |
+| 1047772 | 668 | 1,102 | 83.76 | 68.74 | -15.02 | 7,239.53 |
+| 1958181 | 672 | 1,104 | 57.62 | 66.50 | +8.88 | 28,688.66 |
+
+The largest WAPE increases from validation to test are items 839363 (+34.51), 264299 (+29.65), 164647 (+24.87), 1463787 (+24.14) and 841842 (+21.91). Item 1157329 has the largest test absolute error among these items (59,476.97 units). Some items, such as 812751 and 1114566, were already hard on validation, while others, such as 839363, became much harder on test.
