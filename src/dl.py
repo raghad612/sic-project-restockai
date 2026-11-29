@@ -105,3 +105,110 @@ def apply_prep(df, stats):
 def cardinalities(stats):
     """Vocabulary size + 1 (index 0 = unknown) for each category key."""
     return {key: len(v) + 1 for key, v in stats["vocab"].items()}
+
+
+# ---- T13 training helpers (Raghad). Moved from the Colab notebook, same logic. ----
+import time
+
+import pandas as pd
+import tensorflow as tf
+
+from src import config
+from src.baseline import KG_FAMILIES, MIXED_FAMILIES
+from src.metrics import mae, wape
+
+KEYS = ["date", "store_nbr", "item_nbr"]     # row identity, same as the baseline files
+CONFIGS = {"A": CONFIG_A, "B": CONFIG_B, "C": CONFIG_C}
+BUDGET_TOTAL_MIN = 60                        # whole task, from the Issue
+BUDGET_RUN_MIN = 10                          # max per run, from the Issue
+
+
+class TimeLimit(tf.keras.callbacks.Callback):
+    """Stop a run by itself when its time is up, so the budget cannot be overspent."""
+
+    def __init__(self, max_minutes):
+        super().__init__()
+        self.max_seconds = max_minutes * 60
+        self.start = None
+
+    def on_train_begin(self, logs=None):
+        self.start = time.time()
+
+    def on_epoch_end(self, epoch, logs=None):
+        if time.time() - self.start > self.max_seconds:
+            print(f"Time limit reached after epoch {epoch + 1}")
+            self.model.stop_training = True
+
+
+def make_tables(df):
+    """Fit, validation, test and refit rows with the baseline's rule:
+    lag_7 present and not fill_after_last_train. Pitfall: a different filter
+    would change the scored rows and break the comparison with the baseline."""
+    d = pd.to_datetime(df["date"])
+    ok = df["lag_7"].notna() & ~df["fill_after_last_train"]
+    fit_df = df[(d <= config.FIT_END) & ok]
+    val_df = df[(d >= config.VAL_START) & (d <= config.VAL_END) & ok]
+    test_df = df[(d >= config.TEST_START) & (d <= config.TEST_END) & ok]
+    refit_df = df[(d <= config.VAL_END) & ok]          # fit + validation, never test
+    return fit_df, val_df, test_df, refit_df
+
+
+def score_predictions(data, prediction, period):
+    """Same rules as baseline.evaluate_period: per family, count families only for overall."""
+    d = data[["family", "target"]].copy()
+    d["prediction"] = np.asarray(prediction)
+    d["family"] = d["family"].astype(str).str.strip().str.upper()
+    rows = []
+    for fam, g in d.groupby("family"):
+        unit = "kg" if fam in KG_FAMILIES else "mixed" if fam in MIXED_FAMILIES else "count"
+        rows.append({"period": period, "family": fam, "unit_type": unit, "rows": len(g),
+                     "MAE": mae(g["target"], g["prediction"]),
+                     "WAPE_percent": wape(g["target"], g["prediction"])})
+    c = d[~d["family"].isin(KG_FAMILIES | MIXED_FAMILIES)]
+    rows.append({"period": period, "family": "COUNT_OVERALL", "unit_type": "count",
+                 "rows": len(c), "MAE": mae(c["target"], c["prediction"]),
+                 "WAPE_percent": wape(c["target"], c["prediction"])})
+    return pd.DataFrame(rows)
+
+
+def to_units(model, X):
+    """Predict, undo log1p, clip at 0 (sales cannot be negative)."""
+    log_pred = model.predict(X, batch_size=4096, verbose=0).ravel()
+    return np.clip(np.expm1(log_pred), 0, None).astype("float32")
+
+
+def predictions_table(df, pred):
+    """Same columns as the baseline predictions file."""
+    out = df[KEYS].copy()
+    out["prediction"] = np.asarray(pred, dtype="float32")
+    out["target"] = df["target"].values
+    return out
+
+
+def train_validation_run(config_dict, X_fit, y_fit, X_val, y_val, card, n_numeric,
+                         max_minutes=BUDGET_RUN_MIN):
+    """Train with early stopping on explicit validation data (never validation_split).
+    Returns model (best weights restored), history, best epoch counted from 1, minutes."""
+    tf.keras.utils.set_random_seed(config.SEED)
+    model = build_model(config_dict, card, n_numeric)
+    early = tf.keras.callbacks.EarlyStopping(monitor="val_loss", patience=3,
+                                             restore_best_weights=True)
+    t0 = time.time()
+    hist = model.fit(X_fit, y_fit, validation_data=(X_val, y_val), epochs=30,
+                     batch_size=1024, callbacks=[early, TimeLimit(max_minutes)], verbose=2)
+    minutes = (time.time() - t0) / 60
+    best_epoch = int(np.argmin(hist.history["val_loss"])) + 1
+    return model, hist, best_epoch, minutes
+
+
+def train_refit(config_dict, X, y, card, n_numeric, epochs, max_minutes=BUDGET_RUN_MIN):
+    """Refit with a frozen number of epochs and no early stopping (no validation rows left).
+    Pitfall: if the time limit stops the run early, the model is not the one we froze."""
+    tf.keras.utils.set_random_seed(config.SEED)
+    model = build_model(config_dict, card, n_numeric)
+    t0 = time.time()
+    hist = model.fit(X, y, epochs=epochs, batch_size=1024,
+                     callbacks=[TimeLimit(max_minutes)], verbose=2)
+    minutes = (time.time() - t0) / 60
+    assert len(hist.history["loss"]) == epochs, "training stopped early: do not use this model"
+    return model, hist, minutes
