@@ -18,4 +18,6 @@ Do not paste Drive links here, because this repo is public. The leader shares th
 | features_v1.parquet (34.5 MB, 1,900,532 rows = same as sales_clean_v1, 25 columns: target, calendar, holiday flags, lags 1/7/14, rolling means 7/28, fill_after_last_train) | restockai-work/processed | Zahraa | src/features.py | 2026-11-22 |
 | baseline_predictions_v1.parquet (374,738 rows; validation 142,411 + test 232,327; columns: date, store_nbr, item_nbr, prediction, target) | restockai-work/outputs | Nour | src/baseline.py | 2026-11-23 |
 | baseline_metrics_v1.csv (31 rows; validation 16 + test 15; columns: period, family, unit_type, rows, MAE, WAPE_percent; includes COUNT_OVERALL for each period) | restockai-work/outputs | Nour | src/baseline.py | 2026-11-23 |
-
+| lgbm_predictions_v1.parquet (374,738 rows) | restockai-work/outputs | Fatima and Zahraa | src/lgbm.py | 2026-11-28 |
+| lgbm_metrics_v1.csv (per-family and count-overall MAE and WAPE for validation and test) | restockai-work/outputs | Fatima and Zahraa | src/lgbm.py | 2026-11-28 |
+| lgbm_model_v1.txt (set B, regression_l1, learning rate 0.10, 1,500 trees, 31 leaves, min_child_samples 100, feature_fraction 0.8, bagging_fraction 0.8, bagging_freq 1, seed 42) | restockai-work/outputs | Fatima and Zahraa | src/lgbm.py | 2026-11-28 |

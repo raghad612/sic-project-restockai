@@ -34,7 +34,6 @@ TEST_END = "2017-07-31"
 BASELINE_PREDICTIONS = f"{OUTPUTS}/baseline_predictions_v1.parquet"
 BASELINE_METRICS = f"{OUTPUTS}/baseline_metrics_v1.csv"
 
-
 # T13 additions: deep model (MLP) files, version in the name
 DL_RUNS = f"{INTERIM}/dl_runs"                      # per-run scratch files (one writer: Raghad)
 DL_PREDICTIONS = f"{OUTPUTS}/dl_predictions_v1.parquet"
@@ -42,3 +41,8 @@ DL_METRICS = f"{OUTPUTS}/dl_metrics_v1.csv"
 DL_MODEL = f"{OUTPUTS}/dl_model_v1.keras"
 DL_HISTORY = f"{OUTPUTS}/dl_history_v1.png"
 DL_RUN_LOG = f"{OUTPUTS}/dl_run_log_v1.csv"
+
+# T10 additions
+LGBM_PREDICTIONS = f"{OUTPUTS}/lgbm_predictions_v1.parquet"
+LGBM_METRICS = f"{OUTPUTS}/lgbm_metrics_v1.csv"
+LGBM_MODEL = f"{OUTPUTS}/lgbm_model_v1.txt"
