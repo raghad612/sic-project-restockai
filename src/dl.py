@@ -115,7 +115,7 @@ import pandas as pd
 import tensorflow as tf
 
 from src import config
-from src.baseline import KG_FAMILIES, MIXED_FAMILIES
+from src.evaluate import KG_FAMILIES, MIXED_FAMILIES
 from src.metrics import mae, wape
 
 KEYS = ["date", "store_nbr", "item_nbr"]     # row identity, same as the baseline files
