@@ -13,7 +13,7 @@ Status: OFFICIAL. All numbers are from `dl_metrics_v1.csv` (restockai-work/outpu
 ## 2. Data and rows
 
 - Input table: `features_v1.parquet` (1,900,532 rows, 25 columns).
-- Time split (src/split.py): fit to 2017-03-05, validation 2017-03-06 to 2017-04-30, test 2017-05-01 to 2017-07-31. No random split and no `validation_split`.
+- Time split (dates from the config constants, used by `dl.make_tables`; the scored keys equal the baseline's, which uses `src/split.py`): fit to 2017-03-05, validation 2017-03-06 to 2017-04-30, test 2017-05-01 to 2017-07-31. No random split and no `validation_split`.
 - Fit rows: 1,497,673 (1,523,038 by date, minus 1,269 `fill_after_last_train` rows, minus 24,096 rows with lag_7 missing).
 - Scored rows equal the baseline's: validation 142,411 (count-family 101,562), test 232,327 (count-family 165,512). Keys are identical to `baseline_predictions_v1.parquet`.
 
