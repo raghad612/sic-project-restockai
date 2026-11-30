@@ -40,7 +40,7 @@ Chosen: C (frozen at 5 epochs). A and C are practically tied (0.25 points apart,
 
 - Final model: config C refit on fit + validation rows (1,640,084 rows, to 2017-04-30), frozen at 5 epochs, no early stopping. Statistics, vocabularies and cardinalities were recomputed, and the model was rebuilt. Test was scored once from this model.
 - Validation rows in the final predictions come from the fit-only model of C. Test rows come from the refit model. Final predictions: 374,738 rows, no missing values, clipped at 0.
-- Training time: about 4.8 of the 60 minutes, including smoke tests and the script check.
+- Training time: about 5.8 of the 60 minutes, including smoke tests, the script check and the notebook reproduction run.
 
 ## 6. History plot (dl_history_v1.png)
 
@@ -109,6 +109,7 @@ Test WAPE (45.98%) is higher than validation WAPE (42.12%). Three things differ 
 
 - One seed (42). GPU runs are not perfectly repeatable. A rerun of the whole script with the same seed gave validation WAPE 42.1344 and test WAPE 45.7655 (official: 42.1239 and 45.9783). This is one extra data point, not a variance estimate.
 - That rerun scored the test set a second time, into a scratch folder, only to check that the script works. No decision (config, epoch, features) was based on it. The official numbers are the first run.
+- A reproduction run in the notebook (same seed, using `dl.train_validation_run`) stopped at best epoch 7 instead of 5 and scored validation count-family WAPE 42.3216 (MAE 10.3684). GPU runs are not perfectly repeatable, and validation loss at epochs 5 and 7 is almost tied (0.4824 and 0.4823 in this run, 0.4825 and 0.4825 in the script rerun), so which epoch has the lowest loss can change from run to run. The two runs whose best epoch was 5 scored 42.1239 and 42.1344 (0.01 points apart). The run whose best epoch was 7 scored about 0.2 points worse, although its validation loss was 0.0001 lower, so such small loss differences do not predict WAPE. The 0.25-point gap between A and C is of the same size as this effect, so the choice of C over A is not a clear win. The official numbers are those of the first run (best epoch 5). None was replaced, and the frozen epoch was not re-chosen.
 - Validation is not fully fresh: item selection and EDA used data to 2017-04-30. Validation was also used to choose the config and the best epoch, so the validation numbers are optimistic.
 - A and C were practically tied. Only 3 configurations were tried, with one seed each.
 - The upstream limitation from T8 still holds: flagged future-dependent filled rows can influence later lag features, including the first test rows.
