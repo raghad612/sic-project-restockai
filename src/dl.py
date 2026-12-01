@@ -63,6 +63,12 @@ EXTRA_NUMERIC = []   # e.g. ["day_of_month", "week_of_year"] if the team wants t
 # date, fill_after_last_train.
 
 
+def _assert_non_negative(values, name):
+    """log1p needs values >= 0. Stop loudly, so a negative value can never turn into NaN or garbage."""
+    low = float(np.nanmin(np.asarray(values, dtype="float64")))
+    assert low >= 0, f"{name} has a negative value ({low}): log1p needs values >= 0"
+
+
 def fit_prep(fit_df):
     """Learn the preparation statistics from training rows only."""
     stats = {"median": {}, "mean": {}, "std": {}, "vocab": {}}
@@ -70,6 +76,7 @@ def fit_prep(fit_df):
         stats["median"][c] = float(fit_df[c].median())
     for c in HISTORY_COLS:
         x = fit_df[c].fillna(stats["median"].get(c, 0.0))
+        _assert_non_negative(x, f"fit {c}")
         x = np.log1p(x.astype("float64"))
         stats["mean"][c] = float(x.mean())
         stats["std"][c] = float(x.std())
@@ -87,6 +94,7 @@ def apply_prep(df, stats):
     numeric = []
     for c in HISTORY_COLS:
         x = df[c].fillna(stats["median"].get(c, 0.0)).astype("float64")
+        _assert_non_negative(x, c)
         x = (np.log1p(x) - stats["mean"][c]) / stats["std"][c]
         numeric.append(x.to_numpy())
     for c in FLAG_COLS:
@@ -99,7 +107,12 @@ def apply_prep(df, stats):
     for key, col in CATEGORY_KEYS.items():
         idx = df[col].astype("object").map(stats["vocab"][key]).fillna(0).astype("int32")
         inputs[key] = idx.to_numpy().reshape(-1, 1)
+    assert df["target"].notna().all(), "target has missing values"
+    _assert_non_negative(df["target"], "target")
     y = np.log1p(df["target"].astype("float64")).to_numpy().astype("float32")
+    # No NaN may reach the model (Step 3 of the Issue).
+    assert not np.isnan(inputs["numeric"]).any(), "NaN in the numeric inputs"
+    assert not np.isnan(y).any(), "NaN in the target"
     return inputs, y
 
 
@@ -114,9 +127,7 @@ import time
 import pandas as pd
 import tensorflow as tf
 
-from src import config
-from src.evaluate import KG_FAMILIES, MIXED_FAMILIES
-from src.metrics import mae, wape
+from src import config, evaluate
 
 KEYS = ["date", "store_nbr", "item_nbr"]     # row identity, same as the baseline files
 CONFIGS = {"A": CONFIG_A, "B": CONFIG_B, "C": CONFIG_C}
@@ -142,34 +153,26 @@ class TimeLimit(tf.keras.callbacks.Callback):
 
 
 def make_tables(df):
-    """Fit, validation, test and refit rows with the baseline's rule:
-    lag_7 present and not fill_after_last_train. Pitfall: a different filter
-    would change the scored rows and break the comparison with the baseline."""
-    d = pd.to_datetime(df["date"])
-    ok = df["lag_7"].notna() & ~df["fill_after_last_train"]
-    fit_df = df[(d <= config.FIT_END) & ok]
-    val_df = df[(d >= config.VAL_START) & (d <= config.VAL_END) & ok]
-    test_df = df[(d >= config.TEST_START) & (d <= config.TEST_END) & ok]
-    refit_df = df[(d <= config.VAL_END) & ok]          # fit + validation, never test
+    """Fit, validation, test and refit rows. The eligibility rule is the shared one from
+    src/evaluate.py (lag_7 present and not fill_after_last_train), so the scored rows are the
+    baseline's. Pitfall: a different filter would change the scored rows and break the comparison."""
+    eligible = evaluate.eligible_rows(df)
+    d = pd.to_datetime(eligible["date"])
+    fit_df = eligible[d <= config.FIT_END]
+    val_df = eligible[(d >= config.VAL_START) & (d <= config.VAL_END)]
+    test_df = eligible[(d >= config.TEST_START) & (d <= config.TEST_END)]
+    refit_df = eligible[d <= config.VAL_END]           # fit + validation, never test
     return fit_df, val_df, test_df, refit_df
 
 
 def score_predictions(data, prediction, period):
-    """Same rules as baseline.evaluate_period: per family, count families only for overall."""
-    d = data[["family", "target"]].copy()
-    d["prediction"] = np.asarray(prediction)
-    d["family"] = d["family"].astype(str).str.strip().str.upper()
-    rows = []
-    for fam, g in d.groupby("family"):
-        unit = "kg" if fam in KG_FAMILIES else "mixed" if fam in MIXED_FAMILIES else "count"
-        rows.append({"period": period, "family": fam, "unit_type": unit, "rows": len(g),
-                     "MAE": mae(g["target"], g["prediction"]),
-                     "WAPE_percent": wape(g["target"], g["prediction"])})
-    c = d[~d["family"].isin(KG_FAMILIES | MIXED_FAMILIES)]
-    rows.append({"period": period, "family": "COUNT_OVERALL", "unit_type": "count",
-                 "rows": len(c), "MAE": mae(c["target"], c["prediction"]),
-                 "WAPE_percent": wape(c["target"], c["prediction"])})
-    return pd.DataFrame(rows)
+    """Per-family and COUNT_OVERALL MAE and WAPE, computed by the shared src/evaluate.py.
+    The family is turned into plain text first, so the row order is the same as in the
+    baseline metrics file."""
+    scored = pd.DataFrame({"family": data["family"].astype(str).values,
+                           "target": data["target"].values,
+                           "prediction": np.asarray(prediction)})
+    return evaluate.score_period(scored, period)
 
 
 def to_units(model, X):
@@ -214,6 +217,7 @@ def train_refit(config_dict, X, y, card, n_numeric, epochs, max_minutes=BUDGET_R
     assert len(hist.history["loss"]) == epochs, "training stopped early: do not use this model"
     return model, hist, minutes
 
+
 # ---- T13 final run (Raghad): validation run, frozen refit, one test scoring, five files. ----
 import argparse
 
@@ -257,6 +261,7 @@ def run_final(overwrite=False, paths=None, run_log=None,
     print("tables:", len(fit_df), len(val_df), len(test_df), len(refit_df))
 
     # 3) Validation run: statistics from fit rows only, early stopping on validation.
+    #    fit_prep and apply_prep assert: target and history columns >= 0 before log1p, no NaN.
     stats = fit_prep(fit_df)
     X_fit, y_fit = apply_prep(fit_df, stats)
     X_val, y_val = apply_prep(val_df, stats)
