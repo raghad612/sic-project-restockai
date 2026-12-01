@@ -23,6 +23,7 @@ Status: OFFICIAL. All numbers are from `dl_metrics_v1.csv` (restockai-work/outpu
 - lag_1 and lag_14 missing: filled with the fit median, plus a 0/1 missing flag. onpromotion missing: 0, with no flag (the same rule as T10).
 - Scaling statistics, medians and vocabularies come from training rows only, and they are recomputed for the final refit. Categories not seen in training get index 0 (unknown). Unknown count in validation and test: 0 for all five keys.
 - Not used as inputs: is_filled and is_return (target leakage), item_nbr, unit_sales, date, fill_after_last_train.
+- - `fit_prep` and `apply_prep` assert that the target and the five history columns are at least 0 before log1p, and that no NaN reaches the model. These asserts were added after the official run. On the real fit and validation rows they pass (checked in Colab). For the refit and test rows the same checks were printed earlier (0 NaN, minimum 0 for the target and the history columns), not asserted.
 
 ## 4. Configurations (validation, one seed)
 
@@ -117,4 +118,15 @@ Test WAPE (45.98%) is higher than validation WAPE (42.12%). Three things differ 
 
 ## 10. Files (restockai-work/outputs)
 
-dl_predictions_v1.parquet, dl_metrics_v1.csv, dl_model_v1.keras (refit model of config C), dl_history_v1.png, dl_run_log_v1.csv. Code: `src/dl.py`.
+dl_predictions_v1.parquet, dl_metrics_v1.csv, dl_model_v1.keras (refit model of config C), dl_history_v1.png, dl_run_log_v1.csv. Code: `src/dl.py` (see section 11 for how the official files were produced).
+
+## 11. How the official files were produced
+
+The official files come from the first run, made with the code of the Colab notebook. The same code was then moved into `src/dl.py`. The moved code was checked against the official results:
+- `dl.make_tables` returns the same rows as the notebook tables (it now uses `evaluate.eligible_rows` from `src/evaluate.py`).
+- `dl.score_predictions` now calls `evaluate.score_period` from `src/evaluate.py`. On the official predictions it reproduces `dl_metrics_v1.csv`: same 31 rows, same order, largest difference 1.8e-15 in MAE and 7.1e-15 in WAPE.
+- `dl.to_units` and `dl.predictions_table` reproduced the saved refit test predictions exactly (largest difference 0.0) from the refit model that was still in memory.
+
+A rerun of the whole script (`python -m src.dl`, same seed) into a scratch folder gave slightly different numbers (validation 42.1344%, test 45.7655%), because GPU runs are not perfectly repeatable. The official files were not replaced. The official run log has the rows A, B, C and C_refit. A run of the script appends rows named `C_script_val` and `C_script_refit`, so those rows are not in the official log.
+
+After the last code change (asserts and shared scoring code) the training functions and `run_final` were not run again. Only the preparation, table and scoring functions were checked on the real data.
