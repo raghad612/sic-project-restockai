@@ -248,7 +248,7 @@ The team aims to finish deliverables before the official deadline. The internal 
 - Check the current GitHub board for each remaining task Issue and assignee; do not infer Issue numbers from PR numbers.
 - The Dec 10 feature freeze is strict. Optional work must not delay the final deliverables.
 
-### Phase 5: Final deliverables (Dec 11 - Dec 17)
+### Phase 5: Final deliverables (Dec 11 - Dec 15)
 
 **Aim.** Prepare the final report, slides, code reference, WBS and submission materials.
 
@@ -891,7 +891,7 @@ Paths live in `src/config.py`. Never hardcode personal paths.
 
 - Weekly 20-minute sync: what is done, what is next, what is blocked.
 - A short status message to the team after each sync.
-- Weekly: the leader updates the WBS from the board; it is on the sync agenda. Phase close updates the WBS statuses.
+- Weekly: the leader updates the WBS every weekend from the board; it is on the sync agenda. Phase close updates the WBS statuses.
 - A card that stays In progress for more than 3 days gets flagged, and we help.
 - Raghad resends GitHub invites that are older than 5 days.
 - Keep every Issue current: assignee set, card in the right column, comments answered.
