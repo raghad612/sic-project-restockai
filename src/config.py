@@ -46,3 +46,8 @@ DL_RUN_LOG = f"{OUTPUTS}/dl_run_log_v1.csv"
 LGBM_PREDICTIONS = f"{OUTPUTS}/lgbm_predictions_v1.parquet"
 LGBM_METRICS = f"{OUTPUTS}/lgbm_metrics_v1.csv"
 LGBM_MODEL = f"{OUTPUTS}/lgbm_model_v1.txt"
+
+# T17 additions
+XGB_PREDICTIONS = f"{OUTPUTS}/xgb_predictions_v1.parquet"
+XGB_METRICS = f"{OUTPUTS}/xgb_metrics_v1.csv"
+XGB_MODEL = f"{OUTPUTS}/xgb_model_v1.json"
