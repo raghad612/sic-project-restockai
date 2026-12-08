@@ -2,6 +2,36 @@
 
 Newest first. Each entry: done, decisions, open issues.
 
+## 2026-12-08
+
+**Done:** T17 XGBoost point forecast, Stage 2 (hyperparameter tuning). Owner: Nour; Stage 1 implementation by Leen; reviewer: Zahraa. All six configurations were evaluated using `src/xgb.py` on Colab with an NVIDIA Tesla T4 GPU and XGBoost 3.4.1. Notebook: `notebooks/07_xgb_tuning_nour.ipynb` (outputs cleared). All validation row checks passed: 142,411 eligible rows, including 101,562 count-family rows. Three tuning artifacts were saved in restockai-work/outputs and registered in DATA.md. No existing outputs were overwritten.
+
+**Decisions:**
+- (a) Reused feature set B (18 features), the chronological split, shared categorical representations, missing onpromotion mapped to 0, and scoring through `src/evaluate.py`.
+- (b) Used objective `reg:absoluteerror`, histogram tree method, categorical support, seed 42, maximum 1,500 trees and early stopping patience of 50 rounds.
+- (c) Selected S6 exclusively by validation count-family WAPE: max_depth 8, learning_rate 0.1, subsample 0.8, colsample_bytree 0.8.
+- (d) S6 achieved validation count-family WAPE 40.720759% and MAE 9.976213, with a best tree count of 582.
+- (e) All six configurations completed within the budget. Total fit time: 101.56 seconds; total experiment time: 106.61 seconds. No failed or over-budget configurations.
+- (f) The selected configuration and fixed tree count of 582 are handed over to Stage 3 for refitting on fit + validation rows, excluding flagged rows.
+
+**What did not work:**
+- Increasing min_child_weight to 100 worsened validation WAPE compared with S2.
+- Increasing max_depth to 10 with min_child_weight 100 recovered some performance but did not outperform S2.
+- Reducing learning_rate to 0.05 did not improve WAPE compared with S2.
+- A non-fatal CPU/GPU device mismatch warning occurred during prediction. Prediction and validation checks completed successfully.
+
+**Open:**
+- Stage 3: Leen to complete the final refit with the selected configuration and fixed tree count, and score test once.
+- Stage 4: Nour to document the per-family test comparison with LightGBM and MLP using the existing saved results.
+- Zahraa's review and the T17 PR merge remain pending.
+- Validation is not fully fresh because upstream item selection and EDA used data through 2017-04-30.
+- The upstream limitation concerning flagged zero-filled rows influencing later lag features remains.
+- Only one random seed was evaluated; small differences between configurations should not be overstated.
+
+**For report section 3.3 Modeling:** Six XGBoost configurations were compared using chronological validation, the same 18 features and shared scoring rules as LightGBM. S6, using depth 8, learning rate 0.1, row and feature subsampling of 0.8, achieved the lowest validation count-family WAPE (40.720759%) and MAE of 9.976213. Early stopping selected 582 trees. Total tuning fit time was 101.56 seconds on a Tesla T4 GPU. No test scoring was performed during Stage 2.
+
+
+
 ## 2026-11-29
 
 **Done:** T13 small MLP (Issue #35, PR #37), code in `src/dl.py`. Owners: Ali (feature preparation, steps 1-3) and Raghad (model training, scoring, refit, final run, steps 4-12). Config C (embeddings + Dense 128-64, dropout 0.2, learning rate 0.0005, 12,916 parameters) was trained on fit rows, chosen on validation count-family WAPE, refit on fit + validation rows, frozen at 5 epochs, and scored once on test. Files in restockai-work/outputs: `dl_predictions_v1.parquet` (374,738 rows), `dl_metrics_v1.csv` (31 rows), `dl_model_v1.keras`, `dl_history_v1.png`, `dl_run_log_v1.csv`; five rows added to DATA.md. Documented in `notes/results-dl.md`; walkthrough notebook `notebooks/06_dl_mlp_raghad_ali.ipynb` (outputs cleared, no cell writes to Drive). `requirements.txt` now has tensorflow 2.21.0 and keras 3.13.2. Scored rows equal the baseline's: validation 142,411 (count-family 101,562), test 232,327 (count-family 165,512). Official numbers, re-scored with `src/evaluate.py` after T10 merged (same result as the saved file, largest difference 7.1e-15 in WAPE): count-family WAPE validation 42.1239% (baseline 59.2370%), test 45.9783% (baseline 59.0879%); MAE validation 10.3200 (baseline 14.5125), test 11.2457 (baseline 14.4521).

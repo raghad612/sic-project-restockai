@@ -300,3 +300,114 @@ Count families only. Test count-family WAPE was 0.670089 points higher than vali
 | 1958181 | 672 | 1,104 | 57.62 | 66.50 | +8.88 | 28,688.66 |
 
 The largest WAPE increases from validation to test are items 839363 (+34.51), 264299 (+29.65), 164647 (+24.87), 1463787 (+24.14) and 841842 (+21.91). Item 1157329 has the largest test absolute error among these items (59,476.97 units). Some items, such as 812751 and 1114566, were already hard on validation, while others, such as 839363, became much harder on test.
+
+---
+
+## T17 XGBoost point forecast — Stage 2: Hyperparameter tuning
+
+Owner: Nour. Stage 1 implementation: Leen. Reviewer: Zahraa.
+
+### Methodology
+
+XGBoost 3.4.1 was evaluated using the existing implementation in `src/xgb.py`, feature set B from `src/lgbm.py`, and shared scoring from `src/evaluate.py`.
+
+- Objective: `reg:absoluteerror`.
+- Tree method: `hist`.
+- Device: CUDA (NVIDIA Tesla T4).
+- Random seed: 42.
+- Categorical features: store_nbr, family and class.
+- Shared categories: 12 stores, 15 families and 79 classes.
+- Missing onpromotion values mapped to 0.
+- Predictions clipped at 0.
+- Maximum trees: 1,500.
+- Early stopping patience: 50 rounds.
+- Maximum configurations: 6.
+- Fit budget: approximately 5 minutes per configuration.
+- Total tuning budget: 30 minutes.
+- Selection metric: validation count-family WAPE.
+
+### Data and eligibility
+
+| Period | Date range | Rows |
+|---|---|---:|
+| Fit | 2015-08-01 to 2017-03-05 | 1,521,769 |
+| Validation before scoring filters | 2017-03-06 to 2017-04-30 | 145,005 |
+| Eligible validation | 2017-03-06 to 2017-04-30 | 142,411 |
+| Validation count-family | 2017-03-06 to 2017-04-30 | 101,562 |
+
+No flagged fill_after_last_train rows were used for fitting. The test period was excluded from Stage 2.
+
+### Hyperparameter configurations
+
+A dash indicates that the XGBoost default was used.
+
+| Setting | max_depth | learning_rate | min_child_weight | subsample | colsample_bytree |
+|---|---:|---:|---:|---:|---:|
+| S1 | 6 | 0.10 | - | - | - |
+| S2 | 8 | 0.10 | - | - | - |
+| S3 | 8 | 0.10 | 100 | - | - |
+| S4 | 10 | 0.10 | 100 | - | - |
+| S5 | 8 | 0.05 | - | - | - |
+| S6 | 8 | 0.10 | - | 0.8 | 0.8 |
+
+### Validation tuning results
+
+| Setting | Best trees | Count-family MAE | Count-family WAPE (%) | Fit seconds | Status |
+|---|---:|---:|---:|---:|---|
+| S1 | 1,179 | 10.010892 | 40.862309 | 15.697 | Completed |
+| S2 | 880 | 10.002782 | 40.829209 | 17.398 | Completed |
+| S3 | 1,142 | 10.026958 | 40.927888 | 20.108 | Completed |
+| S4 | 625 | 10.004057 | 40.834414 | 15.387 | Completed |
+| S5 | 914 | 10.007157 | 40.847064 | 18.234 | Completed |
+| **S6** | **582** | **9.976213** | **40.720759** | **14.736** | **Selected** |
+
+All six configurations completed successfully. Total fit time was 101.560 seconds, and total experiment time including scoring was 106.607 seconds.
+
+S6 was selected exclusively on validation count-family WAPE. It also achieved the lowest count-family MAE and required the fewest trees among the six configurations.
+
+### Selected configuration: per-family validation results
+
+| Family | Unit type | Rows | MAE | WAPE (%) |
+|---|---|---:|---:|---:|
+| BEVERAGES | count | 36,693 | 12.357477 | 43.800083 |
+| BREAD/BAKERY | count | 5,109 | 5.870534 | 26.293578 |
+| CLEANING | count | 5,612 | 7.474205 | 46.776291 |
+| DAIRY | count | 4,025 | 5.678608 | 36.847328 |
+| DELI | count | 3,302 | 6.944987 | 34.921646 |
+| EGGS | count | 1,792 | 21.517582 | 41.910229 |
+| FROZEN FOODS | mixed | 921 | 10.339898 | 38.276371 |
+| GROCERY I | count | 39,211 | 9.355708 | 38.696619 |
+| HOME CARE | count | 2,013 | 6.289461 | 45.118440 |
+| LIQUOR,WINE,BEER | count | 1,342 | 7.626776 | 63.961590 |
+| MEATS | kg | 1,733 | 13.632372 | 24.274387 |
+| PERSONAL CARE | count | 2,463 | 5.579672 | 36.715824 |
+| POULTRY | kg | 5,883 | 8.809507 | 43.717262 |
+| PREPARED FOODS | mixed | 671 | 5.724781 | 31.339873 |
+| PRODUCE | kg | 31,641 | 8.634483 | 26.997735 |
+| **COUNT_OVERALL** | **count** | **101,562** | **9.976213** | **40.720759** |
+
+### Observations and unsuccessful configurations
+
+Increasing max_depth from 6 to 8 slightly improved validation WAPE. Increasing min_child_weight to 100 worsened WAPE relative to S2. Increasing depth to 10 partially recovered performance, while reducing the learning rate to 0.05 did not improve the result. Row and feature subsampling in S6 improved validation WAPE relative to S2 and required fewer trees.
+
+The differences between configurations were small. These observations are limited to the tested settings and seed and do not establish that the same ranking will hold on test.
+
+A CPU/GPU device mismatch warning occurred during prediction, causing XGBoost to fall back to DMatrix prediction. All predictions and row checks completed successfully.
+
+### Saved artifacts
+
+Files in restockai-work/outputs:
+
+- `xgb_tuning_v1.csv`: complete experiment log.
+- `xgb_tuning_validation_v1.csv`: selected configuration's per-family validation metrics.
+- `xgb_tuning_selection_v1.json`: selected parameters, fixed tree count and reproducibility metadata.
+
+All three files were saved without overwriting existing artifacts and verified against the original exported files.
+
+### Limitations and next steps
+
+Validation was used for both early stopping and configuration selection. It also overlaps upstream item selection and EDA, so validation performance may be optimistic. Only one seed was evaluated.
+
+Stage 3 will refit the selected configuration on fit + validation rows, excluding flagged rows, using the fixed tree count of 582, and score the test period once. Stage 4 will compare the saved per-family test results against LightGBM and MLP.
+
+No final model verdict is made at this stage. No test scoring was performed during Stage 2.
