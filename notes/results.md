@@ -352,16 +352,18 @@ A dash indicates that the XGBoost default was used.
 
 ### Validation tuning results
 
-| Setting | Best trees | Count-family MAE | Count-family WAPE (%) | Fit seconds | Status |
-|---|---:|---:|---:|---:|---|
-| S1 | 1,179 | 10.010892 | 40.862309 | 15.697 | Completed |
-| S2 | 880 | 10.002782 | 40.829209 | 17.398 | Completed |
-| S3 | 1,142 | 10.026958 | 40.927888 | 20.108 | Completed |
-| S4 | 625 | 10.004057 | 40.834414 | 15.387 | Completed |
-| S5 | 914 | 10.007157 | 40.847064 | 18.234 | Completed |
-| **S6** | **582** | **9.976213** | **40.720759** | **14.736** | **Selected** |
+| Setting | Parameters | Best trees | Actual trees trained | Count-family MAE | Count-family WAPE (%) | Fit seconds | Early stopping before 1,500 | Status |
+|---|---|---:|---:|---:|---:|---:|---|---|
+| S1 | depth=6, lr=0.1 | 1,179 | 1,229 | 10.010892 | 40.862309 | 15.697 | Yes | Completed |
+| S2 | depth=8, lr=0.1 | 880 | 930 | 10.002782 | 40.829209 | 17.398 | Yes | Completed |
+| S3 | depth=8, lr=0.1, min_child_weight=100 | 1,142 | 1,192 | 10.026958 | 40.927888 | 20.108 | Yes | Completed |
+| S4 | depth=10, lr=0.1, min_child_weight=100 | 625 | 675 | 10.004057 | 40.834414 | 15.387 | Yes | Completed |
+| S5 | depth=8, lr=0.05 | 914 | 964 | 10.007157 | 40.847064 | 18.234 | Yes | Completed |
+| **S6** | **depth=8, lr=0.1, subsample=0.8, colsample_bytree=0.8** | **582** | **632** | **9.976213** | **40.720759** | **14.736** | **Yes** | **Selected** |
 
 All six configurations completed successfully. Total fit time was 101.560 seconds, and total experiment time including scoring was 106.607 seconds.
+
+All six configurations stopped early before reaching the 1,500-tree cap, as verified from the original training logs. The best tree count equals `best_iteration + 1`, while the actual number of trees trained includes the additional 50 rounds of early stopping patience. Early stopping monitored MAE across all eligible validation rows, whereas configuration selection used validation count-family WAPE. No configurations failed or exceeded the allocated time budget.
 
 S6 was selected exclusively on validation count-family WAPE. It also achieved the lowest count-family MAE and required the fewest trees among the six configurations.
 
@@ -411,3 +413,142 @@ Validation was used for both early stopping and configuration selection. It also
 Stage 3 will refit the selected configuration on fit + validation rows, excluding flagged rows, using the fixed tree count of 582, and score the test period once. Stage 4 will compare the saved per-family test results against LightGBM and MLP.
 
 No final model verdict is made at this stage. No test scoring was performed during Stage 2.
+
+---
+
+## T17 XGBoost point forecast — Stages 3 and 4: Final refit and test comparison
+
+Stage 3 owner: Leen. Stage 4 owner: Nour. Reviewer: Zahraa.
+
+### Final configuration and refit
+
+The S6 configuration selected during Stage 2 was frozen without further tuning:
+
+- Objective: `reg:absoluteerror`.
+- Feature set: SET_B (18 features).
+- max_depth: 8.
+- learning_rate: 0.1.
+- subsample: 0.8.
+- colsample_bytree: 0.8.
+- Fixed tree count: 582.
+- Random seed: 42.
+- XGBoost version: 3.4.1.
+- Device: NVIDIA Tesla T4 GPU.
+
+The fit-only validation model was trained with exactly 582 trees, without early stopping or a validation eval_set. Its validation count-family WAPE reproduced the Stage 2 result of 40.720759%, with a difference of 0.000000 percentage points at the reported precision.
+
+The final model was refitted on fit + validation rows, excluding rows flagged `fill_after_last_train`, using the same shared categorical encoding and exactly 582 trees. No early stopping or validation eval_set was used during the final refit.
+
+The test period was scored once. No model parameters, features or tree counts were changed after observing the test results.
+
+### Validation and test integrity checks
+
+| Check | Result |
+|---|---|
+| Eligible validation rows | 142,411 |
+| Eligible test rows | 232,327 |
+| Validation count-family rows | 101,562 |
+| Test count-family rows | 165,512 |
+| Missing predictions | None |
+| Negative predictions | None |
+| Prediction keys match baseline | Passed |
+| Saved model tree count | 582 |
+| Existing output files overwritten | No |
+
+All integrity checks passed.
+
+### Official XGBoost results
+
+| Metric | Validation | Test |
+|---|---:|---:|
+| Eligible scored rows | 142,411 | 232,327 |
+| Count-family rows | 101,562 | 165,512 |
+| Count-family MAE | 9.976213 | 9.919372 |
+| Count-family WAPE (%) | 40.720759 | 40.555770 |
+| Fit time (seconds) | 13.4 | 13.2 |
+| Fixed tree count | 582 | 582 |
+
+Validation predictions come from the fit-only model. Test predictions come from the final refit model.
+
+### Per-family test comparison: XGBoost, LightGBM and MLP
+
+The following tables use the official XGBoost results from `xgb_metrics_v1.csv`, LightGBM results from the T10 section of `notes/results.md`, and MLP v1 results from `notes/results-dl.md`. Existing metrics were copied without recomputation, preserving their recorded numerical precision.
+
+All three models were evaluated on the same eligible test rows.
+
+#### Test MAE comparison
+
+| Family | Unit | Rows | LightGBM MAE | MLP MAE | XGBoost MAE |
+|---|---|---:|---:|---:|---:|
+| BEVERAGES | count | 57,902 | 12.142082 | 13.6088 | 11.836039 |
+| BREAD/BAKERY | count | 8,514 | 6.391695 | 7.8784 | 6.173806 |
+| CLEANING | count | 9,248 | 12.059610 | 12.1669 | 11.974798 |
+| DAIRY | count | 6,543 | 5.675060 | 6.3092 | 5.510286 |
+| DELI | count | 5,440 | 7.363152 | 8.0477 | 7.207927 |
+| EGGS | count | 2,943 | 21.821530 | 26.1261 | 20.184960 |
+| FROZEN FOODS | mixed | 1,793 | 10.580208 | 10.4338 | 9.103646 |
+| GROCERY I | count | 65,388 | 9.425873 | 10.2573 | 9.182606 |
+| HOME CARE | count | 3,311 | 5.224678 | 5.1580 | 5.121187 |
+| LIQUOR,WINE,BEER | count | 2,176 | 7.507576 | 7.6547 | 7.258194 |
+| MEATS | kg | 2,850 | 14.771947 | 21.8380 | 13.946962 |
+| PERSONAL CARE | count | 4,047 | 6.466559 | 6.7526 | 6.248187 |
+| POULTRY | kg | 9,948 | 9.563379 | 10.2542 | 9.287656 |
+| PRODUCE | kg | 52,224 | 8.770908 | 12.0537 | 8.422552 |
+| **COUNT_OVERALL** | **count** | **165,512** | **10.189894** | **11.2457** | **9.919372** |
+
+#### Test WAPE comparison (%)
+
+| Family | Unit | Rows | LightGBM WAPE (%) | MLP WAPE (%) | XGBoost WAPE (%) |
+|---|---|---:|---:|---:|---:|
+| BEVERAGES | count | 57,902 | 43.575731 | 48.8396 | 42.477397 |
+| BREAD/BAKERY | count | 8,514 | 27.647521 | 34.0784 | 26.705035 |
+| CLEANING | count | 9,248 | 60.416623 | 60.9541 | 59.991727 |
+| DAIRY | count | 6,543 | 35.576512 | 39.5518 | 34.543557 |
+| DELI | count | 5,440 | 35.802880 | 39.1316 | 35.048108 |
+| EGGS | count | 2,943 | 41.453075 | 49.6302 | 38.344179 |
+| FROZEN FOODS | mixed | 1,793 | 46.979062 | 46.3289 | 40.422713 |
+| GROCERY I | count | 65,388 | 39.707140 | 43.2096 | 38.682360 |
+| HOME CARE | count | 3,311 | 47.343689 | 46.7391 | 46.405897 |
+| LIQUOR,WINE,BEER | count | 2,176 | 58.842654 | 59.9957 | 56.888050 |
+| MEATS | kg | 2,850 | 24.683701 | 36.4909 | 23.305162 |
+| PERSONAL CARE | count | 4,047 | 39.847986 | 41.6107 | 38.502342 |
+| POULTRY | kg | 9,948 | 44.670060 | 47.8970 | 43.382169 |
+| PRODUCE | kg | 52,224 | 27.063646 | 37.1932 | 25.988754 |
+| **COUNT_OVERALL** | **count** | **165,512** | **41.661813** | **45.9783** | **40.555770** |
+
+PREPARED FOODS has no scored test rows for any of the three models. Kg and mixed families are reported separately and excluded from COUNT_OVERALL to avoid combining incompatible sales units.
+
+### Overall count-family results
+
+| Model | Validation MAE | Validation WAPE (%) | Test MAE | Test WAPE (%) |
+|---|---:|---:|---:|---:|
+| Naive lag_7 baseline | 14.512524 | 59.237007 | 14.452076 | 59.087923 |
+| LightGBM | 10.042597 | 40.991724 | 10.189894 | 41.661813 |
+| MLP v1 | 10.3200 | 42.1239 | 11.2457 | 45.9783 |
+| XGBoost | 9.976213 | 40.720759 | 9.919372 | 40.555770 |
+
+### Comparison limitations
+
+XGBoost's tree count was chosen by validation-based early stopping, while LightGBM used a fixed 1,500-tree count that never stopped early. The final refits for both use fixed counts, so the comparison is approximate.
+
+The MLP results reported here are the official T13 v1 results. Any subsequent MLP tuning results must be documented separately.
+
+Only one seed was used for XGBoost tuning and final training. Validation was used for configuration selection and early stopping and overlaps upstream item selection and EDA. The existing T8 limitation concerning future-dependent filled rows influencing later lag features remains applicable.
+
+The test period is a shared holdout already used by earlier models and is not a newly independent evaluation dataset.
+
+A CPU/GPU device mismatch warning occurred during prediction, causing a fallback to DMatrix prediction. The warning did not prevent successful prediction or integrity checks.
+
+No final model-selection verdict is made in T17. The final comparison and model-selection decision belong to T14.
+
+### Final saved artifacts
+
+The following files were generated during Stage 3 in `restockai-work/outputs`:
+
+- `xgb_predictions_v1.parquet`: 374,738 validation and test predictions. Columns: date, store_nbr, item_nbr, prediction, target. Prediction dtype: float64.
+- `xgb_metrics_v1.csv`: 31 rows containing per-family and COUNT_OVERALL metrics for validation and test.
+- `xgb_model_v1.json`: final refitted XGBoost model, S6 configuration, 582 trees, seed 42.
+
+All files were saved without overwriting existing artifacts. The saved model was reloaded to verify its tree count.
+
+Stage 4 documentation uses existing official results only. No additional training, prediction or test scoring was performed.
