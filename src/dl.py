@@ -190,25 +190,31 @@ def predictions_table(df, pred):
 
 
 def train_validation_run(config_dict, X_fit, y_fit, X_val, y_val, card, n_numeric,
-                         max_minutes=BUDGET_RUN_MIN):
+                         max_minutes=BUDGET_RUN_MIN, seed=None, max_epochs=None):
     """Train with early stopping on explicit validation data (never validation_split).
-    Returns model (best weights restored), history, best epoch counted from 1, minutes."""
-    tf.keras.utils.set_random_seed(config.SEED)
+    Returns model (best weights restored), history, best epoch counted from 1, minutes.
+    seed=None uses config.SEED and max_epochs=None uses 30, so T13 calls behave as before."""
+    seed = config.SEED if seed is None else seed
+    max_epochs = 30 if max_epochs is None else max_epochs
+    tf.keras.utils.set_random_seed(seed)
     model = build_model(config_dict, card, n_numeric)
     early = tf.keras.callbacks.EarlyStopping(monitor="val_loss", patience=3,
                                              restore_best_weights=True)
     t0 = time.time()
-    hist = model.fit(X_fit, y_fit, validation_data=(X_val, y_val), epochs=30,
+    hist = model.fit(X_fit, y_fit, validation_data=(X_val, y_val), epochs=max_epochs,
                      batch_size=1024, callbacks=[early, TimeLimit(max_minutes)], verbose=2)
     minutes = (time.time() - t0) / 60
     best_epoch = int(np.argmin(hist.history["val_loss"])) + 1
     return model, hist, best_epoch, minutes
 
 
-def train_refit(config_dict, X, y, card, n_numeric, epochs, max_minutes=BUDGET_RUN_MIN):
+def train_refit(config_dict, X, y, card, n_numeric, epochs, max_minutes=BUDGET_RUN_MIN,
+                seed=None):
     """Refit with a frozen number of epochs and no early stopping (no validation rows left).
-    Pitfall: if the time limit stops the run early, the model is not the one we froze."""
-    tf.keras.utils.set_random_seed(config.SEED)
+    Pitfall: if the time limit stops the run early, the model is not the one we froze.
+    seed=None uses config.SEED, so T13 calls behave as before."""
+    seed = config.SEED if seed is None else seed
+    tf.keras.utils.set_random_seed(seed)
     model = build_model(config_dict, card, n_numeric)
     t0 = time.time()
     hist = model.fit(X, y, epochs=epochs, batch_size=1024,
