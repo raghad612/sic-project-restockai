@@ -16,6 +16,15 @@ CONFIG_B = {"hidden_units": [256, 128, 64], "dropout": 0.3, "learning_rate": 0.0
 CONFIG_C = {"hidden_units": [128, 64], "dropout": 0.2, "learning_rate": 0.0005,
             "embed_dim": 4, "calendar_embed_dim": 3}
 
+# ---- T18 tuning candidates (Ali). One change each vs C, same embeddings. ----
+CONFIG_D = {"hidden_units": [256, 128], "dropout": 0.2, "learning_rate": 0.0005,
+            "embed_dim": 4, "calendar_embed_dim": 3}      # wider
+CONFIG_E = {"hidden_units": [128, 64], "dropout": 0.1, "learning_rate": 0.0005,
+            "embed_dim": 4, "calendar_embed_dim": 3}      # less dropout
+CONFIG_F = {"hidden_units": [128, 64, 32], "dropout": 0.2, "learning_rate": 0.0005,
+            "embed_dim": 4, "calendar_embed_dim": 3}      # deeper
+CONFIG_G = {"hidden_units": [256, 128, 64], "dropout": 0.2, "learning_rate": 0.0005,
+            "embed_dim": 4, "calendar_embed_dim": 3}      # wider and deeper
 
 def build_model(config, cardinalities, n_numeric):
     inputs, parts = {}, []
@@ -130,7 +139,8 @@ import tensorflow as tf
 from src import config, evaluate
 
 KEYS = ["date", "store_nbr", "item_nbr"]     # row identity, same as the baseline files
-CONFIGS = {"A": CONFIG_A, "B": CONFIG_B, "C": CONFIG_C}
+CONFIGS = {"A": CONFIG_A, "B": CONFIG_B, "C": CONFIG_C,
+           "D": CONFIG_D, "E": CONFIG_E, "F": CONFIG_F, "G": CONFIG_G}
 BUDGET_TOTAL_MIN = 60                        # whole task, from the Issue
 BUDGET_RUN_MIN = 10                          # max per run, from the Issue
 
