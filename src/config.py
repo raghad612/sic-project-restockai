@@ -41,6 +41,12 @@ DL_METRICS = f"{OUTPUTS}/dl_metrics_v1.csv"
 DL_MODEL = f"{OUTPUTS}/dl_model_v1.keras"
 DL_HISTORY = f"{OUTPUTS}/dl_history_v1.png"
 DL_RUN_LOG = f"{OUTPUTS}/dl_run_log_v1.csv"
+# T18 tuning outputs (v2). v1 files from T13 are never overwritten.
+DL_PREDICTIONS_V2 = f"{OUTPUTS}/dl_predictions_v2.parquet"
+DL_METRICS_V2 = f"{OUTPUTS}/dl_metrics_v2.csv"
+DL_MODEL_V2 = f"{OUTPUTS}/dl_model_v2.keras"
+DL_HISTORY_V2 = f"{OUTPUTS}/dl_history_v2.png"
+DL_RUN_LOG_V2 = f"{OUTPUTS}/dl_run_log_v2.csv"
 
 # T10 additions
 LGBM_PREDICTIONS = f"{OUTPUTS}/lgbm_predictions_v1.parquet"
