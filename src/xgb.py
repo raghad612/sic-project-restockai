@@ -54,7 +54,11 @@ CHOSEN_PARAMS = {
 }
 FROZEN_TREES = 582
 EXPECTED_VAL_WAPE = 40.720759  # Stage 2 validation count-family WAPE (file: 40.72075947019047)
-VAL_WAPE_TOLERANCE = 0.05  # points; GPU runs are not perfectly repeatable. Confirmed with Raghad?
+# Our choice, not set by the Issue: Raghad asked to stop if the difference is "more than a
+# few hundredths of a percentage point". 0.03 allows small GPU drift (an MLP rerun drifted
+# about 0.01) but catches real mistakes (S2, the next-best setting, was 0.11 worse). Open
+# to change in review; the run prints the exact difference either way.
+VAL_WAPE_TOLERANCE = 0.03  # percentage points
 
 KEY_COLUMNS = ["date", "store_nbr", "item_nbr"]
 PERIODS = {"validation": (VAL_START, VAL_END), "test": (TEST_START, TEST_END)}
