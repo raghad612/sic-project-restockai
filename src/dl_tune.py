@@ -82,3 +82,26 @@ def prepare_validation_data():
         "n_numeric": n_numeric,
         "count_rows": count_rows,
     }
+
+def validate_tuning_inputs(run_id, config_name, seed):
+    """Validate a T18 tuning attempt before any training starts."""
+
+    allowed_configs = {"C_ref", "D", "E", "F", "G"}
+
+    if config_name not in allowed_configs:
+        raise ValueError(
+            f"Invalid T18 configuration: {config_name}"
+        )
+
+    if not isinstance(run_id, str) or not run_id.strip():
+        raise ValueError("run_id must be a non-empty string")
+
+    if not isinstance(seed, int) or isinstance(seed, bool):
+        raise ValueError("seed must be an integer")
+
+    if seed <= 0:
+        raise ValueError("seed must be positive")
+
+    config_key = "C" if config_name == "C_ref" else config_name
+
+    return config_key, dl.CONFIGS[config_key]
