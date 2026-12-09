@@ -4,6 +4,7 @@ import time
 import numpy as np
 import pandas as pd
 import tensorflow as tf
+import copy
 
 from src import config, dl, evaluate
 
@@ -104,4 +105,4 @@ def validate_tuning_inputs(run_id, config_name, seed):
 
     config_key = "C" if config_name == "C_ref" else config_name
 
-    return config_key, dl.CONFIGS[config_key]
+    return config_key, copy.deepcopy(dl.CONFIGS[config_key])
