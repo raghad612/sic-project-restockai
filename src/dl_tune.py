@@ -1,18 +1,17 @@
+
 """Validation-only MLP tuning for T18."""
 
 import time
-import numpy as np
+import copy
+
 import pandas as pd
 import tensorflow as tf
-import copy
 
 from src import config, dl, evaluate
 
 
 EXPECTED_VAL_ROWS = 142_411
 EXPECTED_COUNT_ROWS = 101_562
-PATIENCE = 3
-DEFAULT_MAX_EPOCHS = 30
 
 
 def load_fit_val_rows():
@@ -84,6 +83,7 @@ def prepare_validation_data():
         "count_rows": count_rows,
     }
 
+
 def validate_tuning_inputs(run_id, config_name, seed):
     """Validate a T18 tuning attempt before any training starts."""
 
@@ -106,3 +106,151 @@ def validate_tuning_inputs(run_id, config_name, seed):
     config_key = "C" if config_name == "C_ref" else config_name
 
     return config_key, copy.deepcopy(dl.CONFIGS[config_key])
+
+
+def tune_one(run_id, config_name, seed, prepared_data=None, max_epochs=None):
+    """Run one validation-only T18 MLP tuning attempt."""
+
+    _, config_dict = validate_tuning_inputs(
+        run_id, config_name, seed
+    )
+
+    if max_epochs is not None:
+        if (
+            not isinstance(max_epochs, int)
+            or isinstance(max_epochs, bool)
+            or max_epochs <= 0
+        ):
+            raise ValueError("max_epochs must be a positive integer or None")
+
+    # Reuse prepared data when supplied.
+    if prepared_data is None:
+        prepared_data = prepare_validation_data()
+
+    # T18 requires a GPU. Never silently fall back to CPU.
+    gpus = tf.config.list_physical_devices("GPU")
+    if not gpus:
+        raise RuntimeError(
+            "No GPU detected. T18 training requires a GPU."
+        )
+
+    gpu = tf.config.experimental.get_device_details(gpus[0]).get(
+        "device_name", "GPU"
+    )
+
+    # Extract the fixed fit and validation data.
+    X_fit = prepared_data["X_fit"]
+    y_fit = prepared_data["y_fit"]
+    X_val = prepared_data["X_val"]
+    y_val = prepared_data["y_val"]
+    val_df = prepared_data["val_df"]
+    card = prepared_data["card"]
+    n_numeric = prepared_data["n_numeric"]
+
+    # Check the supplied data before training.
+    assert len(val_df) == EXPECTED_VAL_ROWS
+    assert len(X_val) == EXPECTED_VAL_ROWS
+    assert len(y_val) == EXPECTED_VAL_ROWS
+    assert prepared_data["count_rows"] == EXPECTED_COUNT_ROWS
+
+    # Record the attempt start time in UTC.
+    start_time = pd.Timestamp.now(tz="UTC")
+    train_start = time.time()
+
+    model = None
+    hist = None
+    best_epoch = None
+    best_val_loss = None
+    epochs_run = 0
+    val_count_mae = None
+    val_count_wape = None
+    train_minutes = 0.0
+    note = ""
+    training_call_completed = False
+
+    try:
+        model, hist, best_epoch, train_minutes = dl.train_validation_run(
+            config_dict,
+            X_fit,
+            y_fit,
+            X_val,
+            y_val,
+            card,
+            n_numeric,
+            max_minutes=dl.BUDGET_RUN_MIN,
+            seed=seed,
+            max_epochs=max_epochs,
+        )
+
+        training_call_completed = True
+
+        epochs_run = len(hist.history["loss"])
+        best_val_loss = float(min(hist.history["val_loss"]))
+
+        if hist.time_limit_reached:
+            status = "stopped_time"
+            note = "Time limit reached; metrics excluded from selection."
+
+        else:
+            predictions = dl.to_units(model, X_val)
+
+            metrics = dl.score_predictions(
+                val_df, predictions, "validation"
+            )
+
+            count_metric = metrics.loc[
+                metrics["family"] == "COUNT_OVERALL"
+            ]
+
+            assert len(count_metric) == 1, (
+                "Expected exactly one COUNT_OVERALL metric row."
+            )
+
+            val_count_mae = float(count_metric.iloc[0]["MAE"])
+            val_count_wape = float(
+                count_metric.iloc[0]["WAPE_percent"]
+            )
+
+            status = "completed"
+
+    except Exception as exc:
+        status = "failed"
+
+        # If training itself failed, conservatively record elapsed time.
+        # If training completed and scoring failed, retain training time only.
+        if not training_call_completed:
+            train_minutes = max(
+                train_minutes,
+                (time.time() - train_start) / 60,
+            )
+
+        # Failed attempts must not retain selection metrics.
+        val_count_mae = None
+        val_count_wape = None
+
+        note = f"{type(exc).__name__}: {exc}"
+
+    finally:
+        end_time = pd.Timestamp.now(tz="UTC").isoformat()
+
+        if model is not None:
+            del model
+
+        tf.keras.backend.clear_session()
+
+    return {
+        "run_id": run_id,
+        "config": config_name,
+        "seed": seed,
+        "status": status,
+        "start_time": start_time.isoformat(),
+        "end_time": end_time,
+        "epochs_run": epochs_run,
+        "best_epoch": best_epoch,
+        "best_val_loss": best_val_loss,
+        "val_count_mae": val_count_mae,
+        "val_count_wape": val_count_wape,
+        "train_minutes": float(train_minutes),
+        "gpu": gpu,
+        "note": note,
+    }
