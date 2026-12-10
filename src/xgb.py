@@ -23,9 +23,14 @@ from src.evaluate import KG_FAMILIES, MIXED_FAMILIES, eligible_rows, score_perio
 from src.lgbm import SET_B, prepare
 from src.split import split_by_date
 
-# Checked in Colab with xgboost 3.4.1 (step 2): reg:absoluteerror exists,
-# early_stopping_rounds goes in the constructor, best_iteration is 0-based,
-# and predict() already stops at the best iteration.
+# Checked in Colab with xgboost 3.4.1 (step 2, 50 trees on 5% of fit rows):
+# reg:absoluteerror exists, early_stopping_rounds goes in the constructor,
+# best_iteration is 0-based, and predict() already stops at the best iteration.
+# The same fit used tree_method="hist" with enable_categorical=True on store_nbr,
+# family and class as pandas categories and ran without error (as did all Stage 2
+# and 3 fits). It was not tested separately, e.g. against enable_categorical=False.
+# The check also found that class has different category lists per period, hence
+# shared_categories().
 
 CAT_COLS = ["store_nbr", "family", "class"]
 MAX_TREES = 1500
@@ -56,8 +61,8 @@ FROZEN_TREES = 582
 EXPECTED_VAL_WAPE = 40.720759  # Stage 2 validation count-family WAPE (file: 40.72075947019047)
 # Our choice, not set by the Issue: Raghad asked to stop if the difference is "more than a
 # few hundredths of a percentage point". 0.03 allows small GPU drift (an MLP rerun drifted
-# about 0.01) but catches real mistakes (S2, the next-best setting, was 0.11 worse). Open
-# to change in review; the run prints the exact difference either way.
+# about 0.01) but catches real mistakes (S2, the next-best setting, was 0.11 worse).
+# Accepted by Zahraa in the PR #43 review. The run prints the exact difference.
 VAL_WAPE_TOLERANCE = 0.03  # percentage points
 
 KEY_COLUMNS = ["date", "store_nbr", "item_nbr"]
@@ -194,7 +199,7 @@ def main():
     # WAPE within VAL_WAPE_TOLERANCE, or the run stops before the refit. Before test is
     # scored, rows, count-family rows, missing/negative predictions and keys against the
     # baseline are checked. Test is scored once. --validation-only stops after the
-    # validation check and writes nothing.
+    # validation check, writes nothing, and skips the output-file check.
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--overwrite",
@@ -217,8 +222,9 @@ def main():
         if not os.path.isfile(path):
             raise FileNotFoundError(path)
 
+    # --validation-only writes nothing, so it needs no --overwrite (PR #43 review)
     for path in (XGB_PREDICTIONS, XGB_METRICS, XGB_MODEL):
-        if os.path.exists(path) and not args.overwrite:
+        if os.path.exists(path) and not args.overwrite and not args.validation_only:
             raise FileExistsError(
                 f"{path} already exists. Use --overwrite to replace it."
             )
