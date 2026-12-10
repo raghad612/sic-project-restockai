@@ -149,7 +149,7 @@ def tune_one(run_id, config_name, seed, prepared_data=None, max_epochs=None):
 
     # Check the supplied data before training.
     assert len(val_df) == EXPECTED_VAL_ROWS
-    assert len(X_val) == EXPECTED_VAL_ROWS
+    assert len(X_val["numeric"]) == EXPECTED_VAL_ROWS
     assert len(y_val) == EXPECTED_VAL_ROWS
     assert prepared_data["count_rows"] == EXPECTED_COUNT_ROWS
 
