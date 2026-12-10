@@ -9,12 +9,12 @@ Newest first. Each entry: done, decisions, open issues.
 **Decisions:**
 - (a) Frozen configuration: SET_B (18 features), objective `reg:absoluteerror`, max_depth 8, learning_rate 0.1, subsample 0.8, colsample_bytree 0.8, 582 trees, seed 42.
 - (b) Both the fit-only validation model and the final refit use exactly 582 trees, without early stopping or validation eval_set.
-- (c) Stage 3 introduced a validation reproduction tolerance of 0.03 WAPE percentage points. This threshold is subject to review; the actual difference was 0.000000 points at the reported precision, so the threshold did not affect the run.
+- (c) Stage 3 introduced a validation reproduction tolerance of 0.03 WAPE percentage points. Zahraa accepted this threshold during the PR review on 2026-12-10, as it is above the observed GPU variation and below the S6-S2 validation WAPE gap. Her independent validation-only run reproduced the Stage 2 WAPE of 40.720759%, with a difference of 0.000000 points at the reported precision. This open point is resolved.
 - (d) All six Stage 2 configurations stopped early before reaching the 1,500-tree cap. The selected S6 configuration trained 632 trees including the 50-round patience window, with 582 best trees retained for the frozen configuration.
 - (e) Scored rows match the baseline: validation 142,411 (count-family 101,562), test 232,327 (count-family 165,512). No missing or negative predictions; prediction keys match the baseline. The saved model was reloaded and verified to contain 582 trees.
 - (f) Official XGBoost count-family results: validation MAE 9.976213 and WAPE 40.720759%; test MAE 9.919372 and WAPE 40.555770%.
 - (g) LightGBM and MLP v1 comparison values were copied from existing documentation without recomputation. Kg and mixed families remain separate from COUNT_OVERALL. PREPARED FOODS has no scored test rows.
-- (h) XGBoost's tree count was chosen by validation-based early stopping, while LightGBM used a fixed 1,500-tree count that never stopped early. The final refits for both use fixed counts, so the comparison is approximate.
+- (h) XGBoost S6 reached its best validation performance at 582 trees and stopped after 632 rounds, including the 50-round patience window. LightGBM configuration 5 reached the 1,500-tree cap while validation performance was still improving. A larger tree budget might have improved LightGBM further, potentially narrowing the observed 1.11-percentage-point test WAPE gap. Both final refits use fixed tree counts, so the comparison remains approximate.
 - (i) Results remain in `notes/results.md`. Both versions must be preserved if T11 introduces documentation conflicts during the merge.
 - (j) Final artifacts: `xgb_predictions_v1.parquet` (374,738 rows), `xgb_metrics_v1.csv` (31 rows), and `xgb_model_v1.json`.
 
@@ -27,7 +27,6 @@ Newest first. Each entry: done, decisions, open issues.
 - Update the shared T17 branch from main after T11 merges, preserving both versions of any conflicting documentation.
 - Open the T17 PR with `Closes #40`, comment "PR ready", and move the issue card to Review.
 - Zahraa's review and Raghad's merge without bypassing the review requirement.
-- Validation reproduction tolerance of 0.03 percentage points remains subject to review.
 - Only one random seed was evaluated. Validation overlaps upstream item selection and EDA and was used for configuration selection and early stopping.
 - The upstream limitation concerning future-dependent flagged filled rows influencing later lag features remains.
 - The test period is a shared holdout previously evaluated by other models, not a newly independent test dataset.

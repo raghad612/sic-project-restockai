@@ -465,7 +465,7 @@ All integrity checks passed.
 | Count-family rows | 101,562 | 165,512 |
 | Count-family MAE | 9.976213 | 9.919372 |
 | Count-family WAPE (%) | 40.720759 | 40.555770 |
-| Fit time (seconds) | 13.4 | 13.2 |
+| Training time (s): fit-only / final refit | 13.4 | 13.2 |
 | Fixed tree count | 582 | 582 |
 
 Validation predictions come from the fit-only model. Test predictions come from the final refit model.
@@ -527,9 +527,11 @@ PREPARED FOODS has no scored test rows for any of the three models. Kg and mixed
 | MLP v1 | 10.3200 | 42.1239 | 11.2457 | 45.9783 |
 | XGBoost | 9.976213 | 40.720759 | 9.919372 | 40.555770 |
 
+On the same eligible test rows, XGBoost achieved a count-family WAPE of 40.56%, approximately 1.11 percentage points lower than LightGBM (41.66%) and 5.42 percentage points lower than MLP v1 (45.98%). XGBoost also achieved lower MAE and WAPE in every scored test family compared with both models, although the comparison is limited to the evaluated configurations, a single seed and a shared test holdout.
+
 ### Comparison limitations
 
-XGBoost's tree count was chosen by validation-based early stopping, while LightGBM used a fixed 1,500-tree count that never stopped early. The final refits for both use fixed counts, so the comparison is approximate.
+XGBoost's selected configuration reached its best validation performance at 582 trees and stopped after 632 rounds, including the 50-round early stopping patience. In contrast, LightGBM configuration 5 reached the 1,500-tree cap while validation performance was still improving. LightGBM might therefore have improved further with a larger tree budget, potentially narrowing the observed 1.11-percentage-point test WAPE gap. The final refits for both models use fixed tree counts, so the comparison remains approximate.
 
 The MLP results reported here are the official T13 v1 results. Any subsequent MLP tuning results must be documented separately.
 
