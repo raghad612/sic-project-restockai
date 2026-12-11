@@ -49,13 +49,17 @@ def fail_if(df, mask, message):
         raise ValueError(f"{message}: {n_bad:,} rows, e.g. {example_keys(df, mask)}")
 
 
-def unknown_family_mask(df):
-    """Rows whose family is not recognized by the project family-to-unit mapping.
-    PENDING Raghad: unit_type() in src/evaluate.py returns "count" for ANY unknown name,
-    so it cannot detect an unknown family by itself. Until she decides how "recognized"
-    is defined (without a second family list), only empty names are rejected here."""
-    names = family_names(df)
-    return names.eq("") | names.eq("NAN")
+def missing_family_mask(df):
+    """Rows with a null or empty family name.
+    Decision (Raghad, Dec 11, #44): src/evaluate.py and src/config.py have no complete list
+    of the 15 families, so no second family list is created and unit_type() is not changed.
+    Only null or empty family names are rejected. A new, unrecognized family would fall back
+    to "count" in unit_type() and be rounded up (documented under Open in PROGRESS.md).
+    Stage 0 checked that all 15 families in the real T11 table are known."""
+    names = df["family"].astype("object")
+    is_null = names.isna().to_numpy()
+    is_empty = names.astype(str).str.strip().eq("").to_numpy()
+    return is_null | is_empty
 
 
 def validate_forecasts(df, policy):
@@ -65,6 +69,10 @@ def validate_forecasts(df, policy):
     missing = [c for c in FORECAST_COLUMNS if c not in df.columns]
     if missing:
         raise ValueError(f"missing required forecast columns: {missing}")
+    # empty input cannot be validated or ordered
+    if len(df) == 0:
+        raise ValueError("forecast table is empty: 0 rows")
+    
 
     # 2. policy must name valid forecast columns
     if not isinstance(policy, dict) or sorted(policy) != sorted(POLICY_KEYS):
@@ -95,8 +103,8 @@ def validate_forecasts(df, policy):
         raise ValueError(f"perishable must be boolean or integer 0/1 (dtype {p.dtype})")
     fail_if(df, (~p.isin([0, 1])).to_numpy(), "perishable has values other than 0/1")
 
-    # 7. every family recognized by the existing mapping (see unknown_family_mask)
-    fail_if(df, unknown_family_mask(df).to_numpy(), "unknown family")
+        # 7. family: null or empty names rejected (see missing_family_mask for the decision)
+    fail_if(df, missing_family_mask(df), "null or empty family names")
 
 
 def resolve_stock(df, stock, stock_mode):
@@ -137,15 +145,18 @@ def resolve_stock(df, stock, stock_mode):
     fail_if(stock, ~np.isfinite(values), "stock_on_hand has null, NaN or infinite values")
     fail_if(stock, np.less(values, 0), "stock_on_hand has negative values")
 
-    # left merge keeps every forecast row in its order; the indicator finds keys with no stock row
-    merged = out.merge(stock[KEYS + ["stock_on_hand"]], on=KEYS, how="left",
-                       validate="one_to_one", indicator=True)
+        # left merge on the keys only: keeps every forecast row in its order; extra stock rows
+    # with keys absent from the forecast are ignored; the indicator finds keys with no stock row
+    merged = out[KEYS].merge(stock[KEYS + ["stock_on_hand"]], on=KEYS, how="left",
+                             validate="one_to_one", indicator=True)
     fail_if(merged, (merged["_merge"] == "left_only").to_numpy(), "forecast keys with no stock row")
 
-    merged = merged.drop(columns="_merge")
-    merged["stock_on_hand"] = merged["stock_on_hand"].astype("float64")
-    merged["stock_source"] = "provided"
-    return merged
+    # Why: copy only the stock values back, so forecast columns keep their exact values and
+    # dtypes (a merge can change key dtypes when the stock table uses other integer types).
+    out["stock_on_hand"] = merged["stock_on_hand"].to_numpy(dtype="float64")
+    out["stock_source"] = "provided"
+    return out
+
 
     # DEMO rounding: unit types whose order quantity is rounded UP to a whole unit.
 # kg and mixed are not rounded. Unit types come from the existing mapping in src/evaluate.py.
@@ -188,8 +199,8 @@ def recommend_orders(df, policy, stock=None, stock_mode=None):
     order_qty = np.where(round_up, rounded, order)
 
     data["rule_used"] = rule_used
-    data["order_qty"] = order_qty.astype("float64")
-
+    # Why "+ 0.0": a zero order must be positive 0.0, never -0.0 (kg and mixed rows included).
+    data["order_qty"] = (order_qty + 0.0).astype("float64")
     # exact agreed columns and order; rows sorted by key (values are not changed by sorting rows)
     out = data[OUTPUT_COLUMNS].sort_values(KEYS, kind="mergesort").reset_index(drop=True)
     return out
