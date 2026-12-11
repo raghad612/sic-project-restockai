@@ -17,6 +17,8 @@ q50 is the T10 LightGBM regression_l1 prediction used as a median approximation,
 separately trained 50% quantile. q10, q50 and q90 are validated, never repaired, and copied
 unchanged into the output.
 """
+import os
+
 import numpy as np
 import pandas as pd
 
@@ -204,3 +206,14 @@ def recommend_orders(df, policy, stock=None, stock_mode=None):
     # exact agreed columns and order; rows sorted by key (values are not changed by sorting rows)
     out = data[OUTPUT_COLUMNS].sort_values(KEYS, kind="mergesort").reset_index(drop=True)
     return out
+
+
+def save_orders(out, path, overwrite=False):
+    """Save the recommend_orders output as parquet.
+    Refuses to replace an existing file unless overwrite=True (same pattern as src/lgbm.py).
+    Raises ValueError if the columns are not exactly OUTPUT_COLUMNS in the agreed order."""
+    if list(out.columns) != OUTPUT_COLUMNS:
+        raise ValueError(f"columns must be exactly {OUTPUT_COLUMNS}, got {list(out.columns)}")
+    if os.path.exists(path) and not overwrite:
+        raise FileExistsError(f"{path} already exists. Use overwrite=True to replace it.")
+    out.to_parquet(path, index=False)
