@@ -2,6 +2,36 @@
 
 Newest first. Each entry: done, decisions, open issues.
 
+## 2026-12-11 — T19 decision layer (Issue #44)
+
+**Status:** Done
+
+**Done:** T19 decision layer on branch `nour/t19-decision-layer`. Stage 0 (Nour): the final T11 table `lgbm_quantiles_v1.parquet` was verified (8 columns in order, 374,738 rows, validation 142,411, test 232,327, no nulls, no duplicate keys, no crossing, non-finite or negative quantiles, perishable only 0/1, 15 families); printout posted on #44. Stage A.1 (Nour): `src/decision.py` with `validate_forecasts(df, policy)`, `resolve_stock(df, stock, stock_mode)` and `recommend_orders(df, policy, stock=None, stock_mode=None)` (commits c82f12e, 2a04a37). Stage A.2 (Leen): `tests/test_decision.py` covering every case in the issue plus the 7 Dec 11 additions, and `save_orders(out, path, overwrite=False)` added to `src/decision.py` (commit 1717b79); `python -m pytest tests/ -q`: 79 passed. Stage B (Leen, results reviewed by Nour): one full run on commit 1717b79 with `stock_mode="demo_zero"`; `orders_v1.parquet` saved in restockai-work/outputs and reloaded identically; all pre-save checks passed. Stage C (Nour): T19 section in `notes/results.md`, row in `DATA.md`, this entry, notebook `notebooks/08_decision_check_nour_leen.ipynb` with outputs cleared.
+
+**Decisions:**
+- (a) DEMO policy: perishable items use q50, non-perishable items use q90, passed in as the `policy` argument, never hard-coded. `rule_used` is `perishable_q50` or `nonperishable_q90`.
+- (b) `validate_forecasts(df, policy)` takes the policy as a second argument so it can check that the policy names valid forecast columns (accepted by Raghad on Dec 11).
+- (c) q10, q50 and q90 are validated and never repaired: invalid input raises ValueError with the failure count and up to 3 example keys. They are copied unchanged into the output.
+- (d) Family check: src/evaluate.py and src/config.py have no complete list of the 15 families (checked on main and the T11 and T17 branches), so no second list was created and `unit_type()` was not changed. Only null or empty family names are rejected (Raghad, Dec 11).
+- (e) Stock: no stock table is allowed only with the explicit `stock_mode="demo_zero"` (DEMO, stock 0). A provided stock table needs exactly one finite, non-negative value per forecast key; extra stock rows are ignored; a stock table together with a stock_mode, or a single scalar value, raises an error. Stock values are copied back by position, so forecast columns keep their exact values and dtypes.
+- (f) DEMO rounding: count families round UP (tolerance 1e-9 inside the ceiling only); kg and mixed families are not rounded. Zero orders are always positive 0.0.
+- (g) `save_orders` refuses to overwrite unless `overwrite=True` (same pattern as src/lgbm.py) and checks the exact output columns.
+- (h) src/config.py was not edited (Raghad, Dec 11). Values used: input `f"{OUTPUTS}/lgbm_quantiles_v1.parquet"`, output `f"{OUTPUTS}/orders_v1.parquet"` and DEMO policy `{"perishable": "q50", "nonperishable": "q90"}` as notebook variables in notebook 08; DEMO rounding `ROUND_UP_UNIT_TYPES = ["count"]` and `CEIL_TOLERANCE = 1e-9` in src/decision.py.
+
+**Open:**
+- A new, unrecognized family would currently fall back to "count" in `unit_type()` and be rounded up. Stage 0 checked that all 15 families in the real data are known.
+- The T19 paths and DEMO settings are not in src/config.py yet. Intended merge order: T11, T17, T18, then T19; the exact paths and settings used are recorded in decision (h).
+- All DEMO assumptions (policy, zero stock, rounding, timing) are not validated against operational data. Evidence for a real ordering policy (per-quantile calibration, inventory history, lead times, business costs) is deferred.
+- Waste/stockout simulation, promotion scenarios, explanations (T21) and app integration (T20) are outside T19.
+- Sales are not necessarily demand: stockouts can censor observed sales.
+
+**What did not work:**
+- Pasting code into Colab cells cut lines at the `<` character, which caused a SyntaxError; the stock check was rewritten with `np.less(values, 0)`. After the first commit, src/decision.py was edited only in VS Code and Colab cloned the branch, so the tested code is the committed code.
+- The issue's unknown-family check could not be implemented with the existing mapping (`unit_type()` returns "count" for any name); replaced by the null/empty family check after Raghad's Dec 11 decision.
+
+**For report section 2.4 System Design / 3.3 Modeling / 3.5 Testing:** A demonstration decision layer (`src/decision.py`) turns the T11 forecast range into a recommended order per store-item-day: perishable items use q50, non-perishable items use q90, order_qty = max(0, selected - stock_on_hand), count families rounded up, kg and mixed not rounded. With DEMO zero stock, the full run produced 374,738 rows (validation 142,411, test 232,327): nonperishable_q90 232,120 rows, perishable_q50 142,618 rows; mean order_qty 36.41 units (count, 267,074 rows), 30.83 kg (kg, 104,279 rows), 36.89 (mixed, 3,385 rows); zero-order share 0.66% (2,461 rows). 79 unit tests pass. This is a demonstration policy, not an optimized or validated ordering policy; no savings, waste, stockout or cost figures are computed.
+
+
 ## 2026-11-29
 
 **Done:** T13 small MLP (Issue #35, PR #37), code in `src/dl.py`. Owners: Ali (feature preparation, steps 1-3) and Raghad (model training, scoring, refit, final run, steps 4-12). Config C (embeddings + Dense 128-64, dropout 0.2, learning rate 0.0005, 12,916 parameters) was trained on fit rows, chosen on validation count-family WAPE, refit on fit + validation rows, frozen at 5 epochs, and scored once on test. Files in restockai-work/outputs: `dl_predictions_v1.parquet` (374,738 rows), `dl_metrics_v1.csv` (31 rows), `dl_model_v1.keras`, `dl_history_v1.png`, `dl_run_log_v1.csv`; five rows added to DATA.md. Documented in `notes/results-dl.md`; walkthrough notebook `notebooks/06_dl_mlp_raghad_ali.ipynb` (outputs cleared, no cell writes to Drive). `requirements.txt` now has tensorflow 2.21.0 and keras 3.13.2. Scored rows equal the baseline's: validation 142,411 (count-family 101,562), test 232,327 (count-family 165,512). Official numbers, re-scored with `src/evaluate.py` after T10 merged (same result as the saved file, largest difference 7.1e-15 in WAPE): count-family WAPE validation 42.1239% (baseline 59.2370%), test 45.9783% (baseline 59.0879%); MAE validation 10.3200 (baseline 14.5125), test 11.2457 (baseline 14.4521).
