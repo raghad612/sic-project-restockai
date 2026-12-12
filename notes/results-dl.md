@@ -159,8 +159,9 @@ All use embedding sizes 4 (family, class, store) and 3 (weekday, month).
 | G_attempt1 | G | 42 | completed | 11 | 8 | 0.5159 | 11.8517 | 48.3762 | 1.23 |
 | D_seed43_attempt1 | D | 43 | completed | 13 | 10 | 0.4762 | 10.1363 | 41.3742 | 1.14 |
 | D_seed44_attempt1 | D | 44 | completed | 10 | 7 | 0.4811 | 10.4077 | 42.4822 | 0.87 |
+| D_valpred_attempt1 | D | 42 | completed | 19 | 16 | 0.4738 | 10.0735 | 41.1178 | 2.00 |
 
-7 attempts, all completed on their first attempt (no failed or stopped attempts, no reruns). Training minutes used: 8.07 of 60.
+8 attempts, all completed on their first attempt (no failed or stopped attempts, no reruns). The first 7 are the tuning runs; D_valpred_attempt1 is the validation-prediction rerun of task 12 (same procedure as D_attempt1), not a tuning result. Training minutes used: 10.07 of 60.
 
 ### 12.3 Decision rule (seed 42)
 
@@ -186,3 +187,40 @@ Decision (task 10): Path A, winner D (D and E qualify; D has the lower WAPE). C_
 - Seeds 43 and 44: mean 41.9282, sample std (ddof=1) 0.7834
 - All three seeds (descriptive only): mean 41.7098, sample std (ddof=1) 0.6708, range 1.2091
 - Seed 42 was used to choose D, so the seed 43 and 44 results are descriptive and subject to selection bias. C_ref was run with seed 42 only.
+
+### 12.5 Official test result (Path A)
+
+- Validation predictions: model trained on fit rows only (D, seed 42, same early-stopping procedure as D_attempt1), logged as D_valpred_attempt1: best epoch 16 (D_attempt1: 9), validation count-family WAPE 41.1178. The official D seed-42 tuning result used for the decision stays 41.2731 (D_attempt1). GPU runs are not perfectly repeatable.
+- Final refit (finalization run, recorded in `dl_finalization_log_v2.csv`, not in the tuning budget): D_refit_attempt1, config D, seed 42, frozen at 9 epochs (9 run), 0.83 min, Tesla T4, status completed. Statistics, vocabularies and cardinalities recomputed from fit + validation rows; the test rows were prepared only after the refit.
+- Test predicted and scored once.
+
+Count-family results on the same scored rows (validation 142,411 rows, count-family 101,562; test 232,327 rows, count-family 165,512):
+
+| Model | Val. MAE | Val. WAPE | Test MAE | Test WAPE |
+|---|---|---|---|---|
+| Baseline (lag 7) | 14.5125 | 59.2370 | 14.4521 | 59.0879 |
+| LightGBM | 10.0426 | 40.9917 | 10.1899 | 41.6618 |
+| MLP v1 (C) | 10.3200 | 42.1239 | 11.2457 | 45.9783 |
+| MLP v2 (D) | 10.0735 | 41.1178 | 10.5447 | 43.1126 |
+
+Test WAPE by family (%):
+
+| Family | Baseline | LightGBM | MLP v1 (C) | MLP v2 (D) |
+|---|---|---|---|---|
+| BEVERAGES | 60.51 | 43.58 | 48.84 | 45.08 |
+| BREAD/BAKERY | 36.90 | 27.65 | 34.08 | 30.13 |
+| CLEANING | 82.39 | 60.42 | 60.95 | 60.68 |
+| DAIRY | 47.08 | 35.58 | 39.55 | 36.40 |
+| DELI | 49.16 | 35.80 | 39.13 | 37.59 |
+| EGGS | 45.00 | 41.45 | 49.63 | 45.60 |
+| FROZEN FOODS | 50.95 | 46.98 | 46.33 | 40.54 |
+| GROCERY I | 59.72 | 39.71 | 43.21 | 41.03 |
+| HOME CARE | 70.52 | 47.34 | 46.74 | 46.13 |
+| LIQUOR,WINE,BEER | 85.30 | 58.84 | 60.00 | 55.80 |
+| MEATS | 32.23 | 24.68 | 36.49 | 31.37 |
+| PERSONAL CARE | 62.05 | 39.85 | 41.61 | 40.73 |
+| POULTRY | 57.34 | 44.67 | 47.90 | 45.65 |
+| PRODUCE | 34.85 | 27.06 | 37.19 | 32.00 |
+
+- Re-scored with `src/evaluate.py` from `dl_predictions_v2.parquet` (374,738 rows): same 31 rows and order as `dl_metrics_v2.csv`, largest difference 3.6e-15 in MAE and 7.1e-15 in WAPE.
+- Files (restockai-work/outputs): dl_predictions_v2.parquet, dl_metrics_v2.csv, dl_model_v2.keras (refit model of config D), dl_history_v2.png, dl_run_log_v2.csv, dl_finalization_log_v2.csv. Code: `src/dl_final.py` (`refit_and_test_once`). v1 files unchanged.
