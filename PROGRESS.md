@@ -17,6 +17,7 @@ Newest first. Each entry: done, decisions, open issues.
 - (h) XGBoost S6 reached its best validation performance at 582 trees and stopped after 632 rounds, including the 50-round patience window. LightGBM configuration 5 reached the 1,500-tree cap while validation performance was still improving. A larger tree budget might have improved LightGBM further, potentially narrowing the observed 1.11-percentage-point test WAPE gap. Both final refits use fixed tree counts, so the comparison remains approximate.
 - (i) Results remain in `notes/results.md`. Both versions must be preserved if T11 introduces documentation conflicts during the merge.
 - (j) Final artifacts: `xgb_predictions_v1.parquet` (374,738 rows), `xgb_metrics_v1.csv` (31 rows), and `xgb_model_v1.json`.
+- (k) Review follow-up (`0f543bc`, Leen): `--validation-only` no longer requires `--overwrite`, and normal runs still refuse to overwrite existing outputs. Training and scoring code are unchanged, so no Colab rerun was needed.
 
 **What did not work:**
 - Increasing min_child_weight to 100 and reducing learning_rate to 0.05 did not improve validation WAPE relative to S2. Increasing max_depth to 10 with min_child_weight 100 recovered some performance but did not outperform S2.
@@ -24,9 +25,6 @@ Newest first. Each entry: done, decisions, open issues.
 - No tuning configurations failed or exceeded the time budget. No validation reproduction or final prediction integrity checks failed.
 
 **Open:**
-- Update the shared T17 branch from main after T11 merges, preserving both versions of any conflicting documentation.
-- Open the T17 PR with `Closes #40`, comment "PR ready", and move the issue card to Review.
-- Zahraa's review and Raghad's merge without bypassing the review requirement.
 - Only one random seed was evaluated. Validation overlaps upstream item selection and EDA and was used for configuration selection and early stopping.
 - The upstream limitation concerning future-dependent flagged filled rows influencing later lag features remains.
 - The test period is a shared holdout previously evaluated by other models, not a newly independent test dataset.
