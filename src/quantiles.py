@@ -126,6 +126,10 @@ def check_tables(raw, final, t10, expected=None):
     for k, v in expected.items():
         assert counts[k] == v, f"{k}: {counts[k]:,} rows, expected {v:,}. Explain before going on."
 
+    # no NaN or infinite values in the raw table (the model outputs)
+    q_raw = raw[["q10_raw", "q90_raw"]].to_numpy(dtype=float)
+    assert np.isfinite(q_raw).all(), "NaN or infinite values in raw q10 or q90"
+
     # no NaN or infinite values in the final table
     q = final[["q10", "q50", "q90"]].to_numpy(dtype=float)
     assert np.isfinite(q).all(), "NaN or infinite values in the final table"

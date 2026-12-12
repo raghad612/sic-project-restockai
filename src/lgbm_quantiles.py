@@ -109,6 +109,14 @@ def verify_inputs(t10=None, features=None, expected=None):
     assert periods.get("test", 0) == expected["test"], "test rows differ: tell Raghad"
     assert min_pred >= 0, "STOP: min(prediction) < 0, T10 should clip at 0. Tell Raghad."
     assert t10["store_nbr"].dtype == features["store_nbr"].dtype, "store_nbr dtype differs"
+
+    # Decision 5: target from features_v1 equals the T10 target, by key (never row order)
+    tg = t10[KEYS + ["target"]].merge(features[KEYS + ["target"]], on=KEYS, how="left",
+                                      suffixes=("_t10", "_features"), validate="one_to_one")
+    assert tg["target_features"].notna().all(), "T10 keys missing from features_v1"
+    assert (tg["target_t10"].to_numpy() == tg["target_features"].to_numpy()).all(), (
+        "target in features_v1 differs from the T10 target")
+
     print("Stage 0 verify: PASS")
     return features["store_nbr"].dtype
 
