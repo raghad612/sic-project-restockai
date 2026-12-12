@@ -224,3 +224,17 @@ Test WAPE by family (%):
 
 - Re-scored with `src/evaluate.py` from `dl_predictions_v2.parquet` (374,738 rows): same 31 rows and order as `dl_metrics_v2.csv`, largest difference 3.6e-15 in MAE and 7.1e-15 in WAPE.
 - Files (restockai-work/outputs): dl_predictions_v2.parquet, dl_metrics_v2.csv, dl_model_v2.keras (refit model of config D), dl_history_v2.png, dl_run_log_v2.csv, dl_finalization_log_v2.csv. Code: `src/dl_final.py` (`refit_and_test_once`). v1 files unchanged.
+
+### 12.6 Interpretation (Raghad)
+
+**B configuration.** In T13, config B had the highest validation error (count-family WAPE 48.48%, compared with 42.38% for A and 42.12% for C). B was wider and deeper and used more dropout. The official log does not include epoch-level history for B, so the cause cannot be isolated. Architecture, dropout, learning rate, and their interactions are possible explanations, not confirmed causes. In T18, F (deeper) and G (B's architecture with C's dropout and learning rate) were also worse than C_ref (50.41% and 48.38%, compared with 42.11%). These results are consistent with the earlier B result but do not identify a cause.
+
+**Tuning results.** C_ref reproduced T13's C result closely (42.114% compared with 42.124%). D (wider) and E (less dropout) both cleared the predefined 0.20-percentage-point threshold on seed 42, with improvements of 0.841 and 0.401 points, respectively. D had the lowest WAPE and was selected. This threshold was a practical selection rule, not a statistical significance test.
+
+**Seeds and validation rerun.** Seed 42 selected D, so results from seeds 43 and 44 (41.374% and 42.482%) are descriptive and subject to selection bias. D's three-seed range (1.209 percentage points) is larger than its seed-42 gain over C_ref (0.841 points). C_ref has only one seed, so D's results for seeds 43 and 44 have no like-for-like C comparison. The validation-prediction rerun, `D_valpred_attempt1`, did not reproduce `D_attempt1` (best epoch 16 and WAPE 41.1178%, compared with best epoch 9 and 41.2731%). This indicates run-to-run variability. The official selection result remains 41.2731%, and the final refit stayed frozen at 9 epochs as decided in advance. The rerun's best epoch of 16 was not used to change the frozen epoch count.
+
+**Test result.** The single scored test run of D (seed 42, refit on fit plus validation, for 9 epochs) gave count-family WAPE of 43.1126%, compared with 45.9783% for v1 C. This is a lower WAPE on this test run, not evidence of a reliable improvement across seeds or repeated runs. The validation rows in `dl_predictions_v2` come from the rerun `D_valpred_attempt1`, not from `D_attempt1`. The test period did not influence model selection or the frozen epoch decision.
+
+**Limitations.** Validation had already been used in T13 and is not fully fresh. Embedding size was not evaluated. C_ref has only one seed, and the D test result is based on one run and one seed.
+
+**Did tuning change the MLP's position?** The validation results do not establish a robust improvement: D's seed-42 gain over C_ref is smaller than D's own three-seed range, and C_ref has only one seed. On test, D had a lower WAPE than v1 C in one run, which is insufficient to conclude that tuning reliably improved the MLP. The comparison between ML and DL is left to T14.
