@@ -119,6 +119,11 @@ def refit_and_test_once(valpred_attempt=1, refit_attempt=1):
     from src import dl_log
 
     # 1) Guards, BEFORE any data is loaded
+    for name, n in (("valpred_attempt", valpred_attempt), ("refit_attempt", refit_attempt)):
+        if not isinstance(n, int) or isinstance(n, bool) or n <= 0:
+            raise ValueError(f"{name} must be a positive integer, got {n!r}")
+    run_id = f"{WINNER}_valpred_attempt{valpred_attempt}"
+    refit_id = f"{WINNER}_refit_attempt{refit_attempt}"
     paths = v2_paths()
     write_guard(paths)
     assert_test_not_scored()
@@ -126,8 +131,13 @@ def refit_and_test_once(valpred_attempt=1, refit_attempt=1):
     assert gpus, "no GPU: the final run must use the T4"
     gpu = tf.config.experimental.get_device_details(gpus[0]).get("device_name", "GPU")
     log = dl_log.BudgetLog(config.DL_RUN_LOG_V2, budget_minutes=dl.BUDGET_TOTAL_MIN)
-    used_before = log.used_minutes()
-    assert log.can_start(), "60-minute budget already spent"
+    assert log.can_start(), "60-minute budget already spent"     # checked once, before the valpred attempt
+    # Duplicate run_ids are refused BEFORE any training (dl_log.BudgetLog.add would refuse them
+    # only after training, when the minutes are already spent).
+    assert run_id not in set(log.read()["run_id"].astype(str)), f"{run_id} is already in the run log"
+    if os.path.exists(FINALIZATION_LOG):
+        assert refit_id not in set(pd.read_csv(FINALIZATION_LOG)["run_id"].astype(str)), \
+            f"{refit_id} is already in the finalization log"
     cfg = dl.CONFIGS[WINNER]
 
     # 2) Tables: the only read of the test period in T18
@@ -138,7 +148,6 @@ def refit_and_test_once(valpred_attempt=1, refit_attempt=1):
     #    Same procedure as D_attempt1 (dl.train_validation_run, as used by tune_one): config D,
     #    seed 42, fit-only preprocessing statistics, explicit validation data, early stopping on
     #    validation loss (patience 3, best weights restored), at most 30 epochs, 10-minute limit.
-    run_id = f"{WINNER}_valpred_attempt{valpred_attempt}"
     stats = dl.fit_prep(fit_df)                                  # fit rows only
     X_fit, y_fit = dl.apply_prep(fit_df, stats)
     X_val, y_val = dl.apply_prep(val_df, stats)
@@ -183,7 +192,7 @@ def refit_and_test_once(valpred_attempt=1, refit_attempt=1):
 
     # 4) Refit on fit + validation (finalization run): D, seed 42, exactly 9 epochs,
     # 5) then THE TEST: predicted and scored ONCE. The outcome is recorded whatever happens.
-    frow = {"run_id": f"{WINNER}_refit_attempt{refit_attempt}", "config": WINNER, "seed": SEED,
+    frow = {"run_id": refit_id, "config": WINNER, "seed": SEED,
             "frozen_epochs": FROZEN_EPOCHS, "epochs_run": 0, "status": "failed",
             "start_time": pd.Timestamp.now(tz="UTC").isoformat(), "end_time": None,
             "train_minutes": 0.0, "gpu": gpu, "test_scored": False,
@@ -249,8 +258,8 @@ def refit_and_test_once(valpred_attempt=1, refit_attempt=1):
 
     # 8) Summary
     ov = metrics[metrics["family"] == "COUNT_OVERALL"].set_index("period")
-    print(f"tuning budget: {used_before:.2f} before + validation-prediction run {min_v:.2f} "
-          f"= {used_before + min_v:.2f} of {dl.BUDGET_TOTAL_MIN} | finalization refit {min_r:.2f} "
+    print(f"tuning budget from dl_run_log_v2.csv (after the validation-prediction attempt): "
+          f"{log.used_minutes():.2f} of {dl.BUDGET_TOTAL_MIN} | finalization refit {min_r:.2f} min "
           f"(recorded in {os.path.basename(FINALIZATION_LOG)}, not in the budget)")
     print(f"COUNT_OVERALL WAPE: validation {ov.loc['validation', 'WAPE_percent']:.4f}"
           f" | test {ov.loc['test', 'WAPE_percent']:.4f}")
