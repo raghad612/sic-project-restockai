@@ -46,3 +46,12 @@ DL_RUN_LOG = f"{OUTPUTS}/dl_run_log_v1.csv"
 LGBM_PREDICTIONS = f"{OUTPUTS}/lgbm_predictions_v1.parquet"
 LGBM_METRICS = f"{OUTPUTS}/lgbm_metrics_v1.csv"
 LGBM_MODEL = f"{OUTPUTS}/lgbm_model_v1.txt"
+
+# T11 additions: quantile forecasts (q10, q50, q90)
+LGBM_QUANTILES_STUB = f"{OUTPUTS}/lgbm_quantiles_stub_v1.parquet"      # STUB: synthetic placeholder
+LGBM_QUANTILES_RAW = f"{OUTPUTS}/lgbm_quantiles_raw_v1.parquet"        # raw model outputs, never overwritten by final
+LGBM_QUANTILES = f"{OUTPUTS}/lgbm_quantiles_v1.parquet"                # final table (correction applied)
+LGBM_Q10_MODEL = f"{OUTPUTS}/lgbm_q10_model_v1.txt"
+LGBM_Q90_MODEL = f"{OUTPUTS}/lgbm_q90_model_v1.txt"
+LGBM_QUANTILES_METRICS = f"{OUTPUTS}/lgbm_quantiles_metrics_v1.csv"    # raw and final metrics, long format
+LGBM_QUANTILES_RUN_LOG = f"{OUTPUTS}/lgbm_quantiles_run_log_v1.csv"    # tree counts, validation metric, minutes
