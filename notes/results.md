@@ -615,3 +615,85 @@ Per family (test, final): coverage ranges from 76.02% (HOME CARE) to 79.41% (DEL
 | 2017-06-20 |          50 |    1158720 | GROCERY I |            0 |  0    |  0.02 |  0.23 |
 | 2017-04-30 |          11 |    1473479 | PRODUCE   |            1 |  0.04 |  2.55 |  9.08 |
 | 2017-04-25 |          31 |    1958181 | BEVERAGES |            0 |  7.54 | 16.71 | 35.53 |
+
+---
+
+# T19 Decision layer: recommended order quantities (DEMO)
+
+Owners: Nour (Stage 0, `src/decision.py`, Stage C) and Leen (tests, `save_orders`, Stage B full run). Reviewer: Zahraa. Issue #44.
+
+**This is a demonstration decision layer, not an optimized or operationally validated ordering policy.** It turns the final T11 forecast range and stock on hand into a recommended order quantity per store-item-day. No model is trained or loaded. Nothing was selected or tuned on the test period. No simulation, cost, savings, waste or stockout figures are computed in T19.
+
+## Method
+
+- Input: final T11 table `lgbm_quantiles_v1.parquet` (restockai-work/outputs), validated by `validate_forecasts` and never repaired. q10, q50 and q90 are copied unchanged into the output.
+- q50 is the T10 LightGBM regression_l1 prediction used as a median approximation, not a separately trained 50% quantile.
+- `order_qty = max(0, selected_forecast - stock_on_hand)`, then DEMO rounding by unit type from the existing mapping in `src/evaluate.py`.
+- Output: `orders_v1.parquet` (restockai-work/outputs), columns `date, store_nbr, item_nbr, family, perishable, q10, q50, q90, stock_on_hand, stock_source, rule_used, order_qty`, sorted by date, store_nbr, item_nbr.
+- Run: one full run by Leen on commit 1717b79, `stock_mode="demo_zero"`, policy `{"perishable": "q50", "nonperishable": "q90"}`. Saved with `save_orders` (refuses to overwrite unless overwrite=True) and reloaded identically.
+- Tests: `python -m pytest tests/ -q`: 79 passed (pandas 2.2.3, numpy 2.4.6, pyarrow 23.0.1).
+
+## DEMO assumptions
+
+These are assumptions for this demonstration, not business rules validated against operational data.
+
+- **DEMO policy:** perishable items use q50, non-perishable items use q90. A simple demonstration policy, not an evidence-based or optimized policy.
+- **DEMO stock:** no inventory table exists, so the run uses the explicit `stock_mode="demo_zero"`: `stock_on_hand = 0` and `stock_source = "demo_zero"` for every row. With zero stock, every order equals the selected forecast after rounding.
+- **DEMO rounding:** count families round UP to whole units (a tolerance of 1e-9 inside the ceiling only, so floating-point noise does not add a unit). KG and mixed families are not rounded. No real order increments, pack sizes or minimum order quantities are defined.
+- **DEMO timing:** the order is placed at the end of the previous day and serves `date` the next morning. `stock_on_hand` is the stock at the end of the previous day. Incoming orders are ignored. This does not establish a real supplier lead time.
+
+## Results (orders_v1.parquet)
+
+| Rows | Total | Validation (2017-03-06 to 2017-04-30) | Test (2017-05-01 to 2017-07-31) |
+|---|---:|---:|---:|
+| Output rows | 374,738 | 142,411 | 232,327 |
+
+Same rows as the T11 input and the T10 scored rows.
+
+### By rule_used
+
+| rule_used | Rows | Mean order_qty |
+|---|---:|---:|
+| nonperishable_q90 | 232,120 | 38.69 |
+| perishable_q50 | 142,618 | 28.64 |
+
+The per-rule means mix count units and kg, so the per-unit-type means below are safer to quote.
+
+### By unit type
+
+| Unit type | Families | Rows | Mean order_qty | Zero-order share |
+|---|---|---:|---:|---:|
+| count | the other 10 families | 267,074 | 36.41 units | 0.18% |
+| kg | POULTRY, MEATS, PRODUCE | 104,279 | 30.83 kg | 1.91% |
+| mixed | PREPARED FOODS, FROZEN FOODS | 3,385 | 36.89 (mixed units) | 0.09% |
+
+Zero-order rows overall: 2,461 of 374,738 (0.66%).
+
+Rows by unit type and rule:
+
+| Unit type | nonperishable_q90 | perishable_q50 |
+|---|---:|---:|
+| count | 229,406 | 37,668 |
+| kg | 0 | 104,279 |
+| mixed | 2,714 | 671 |
+
+All kg rows are perishable, so they all use q50.
+
+### Five-row example (real rows from orders_v1.parquet)
+
+| date | store_nbr | item_nbr | family | perishable | q10 | q50 | q90 | stock_on_hand | stock_source | rule_used | order_qty |
+|---|---:|---:|---|---:|---:|---:|---:|---:|---|---|---:|
+| 2017-04-25 | 11 | 410257 | GROCERY I | 0 | 0.000000 | 3.156991 | 9.168462 | 0.0 | demo_zero | nonperishable_q90 | 10.000000 |
+| 2017-04-29 | 36 | 749421 | GROCERY I | 0 | 10.239301 | 17.714456 | 29.017191 | 0.0 | demo_zero | nonperishable_q90 | 30.000000 |
+| 2017-05-07 | 27 | 866927 | DELI | 1 | 27.140538 | 42.123476 | 64.197068 | 0.0 | demo_zero | perishable_q50 | 43.000000 |
+| 2017-07-05 | 44 | 1473403 | PRODUCE | 1 | 96.199847 | 138.668971 | 173.265150 | 0.0 | demo_zero | perishable_q50 | 138.668971 |
+| 2017-07-17 | 31 | 1584576 | PRODUCE | 1 | 0.000000 | 0.795242 | 6.430342 | 0.0 | demo_zero | perishable_q50 | 0.795242 |
+
+Count families (GROCERY I, DELI) are rounded up; PRODUCE (kg) is not rounded.
+
+## Limitations
+
+- Demonstration only: the policy, zero stock, rounding and timing are DEMO assumptions, not validated rules. No claim is made that the policy is optimal.
+- The only measured interval coverage is T11's q10-q90 coverage on count families: 78.47% validation and 78.57% test. Individual q10 or q90 coverage is not established.
+- Family validation rejects only null or empty names (Dec 11 decision): no complete list of the 15 families exists in src/, so a new, unrecognized family would fall back to "count" and be rounded up. Stage 0 checked that all 15 families in the real table are known.
+- Sales are not necessarily demand: stockouts can censor observed sales.
