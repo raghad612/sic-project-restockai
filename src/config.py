@@ -47,6 +47,11 @@ LGBM_PREDICTIONS = f"{OUTPUTS}/lgbm_predictions_v1.parquet"
 LGBM_METRICS = f"{OUTPUTS}/lgbm_metrics_v1.csv"
 LGBM_MODEL = f"{OUTPUTS}/lgbm_model_v1.txt"
 
+# T17 additions
+XGB_PREDICTIONS = f"{OUTPUTS}/xgb_predictions_v1.parquet"
+XGB_METRICS = f"{OUTPUTS}/xgb_metrics_v1.csv"
+XGB_MODEL = f"{OUTPUTS}/xgb_model_v1.json"
+
 # T11 additions: quantile forecasts (q10, q50, q90)
 LGBM_QUANTILES_STUB = f"{OUTPUTS}/lgbm_quantiles_stub_v1.parquet"      # STUB: synthetic placeholder
 LGBM_QUANTILES_RAW = f"{OUTPUTS}/lgbm_quantiles_raw_v1.parquet"        # raw model outputs, never overwritten by final
