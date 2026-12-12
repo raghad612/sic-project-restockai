@@ -9,6 +9,7 @@ from src import config, dl
 WINNER = "D"                 # T18 decision (task 10): Path A, winner D
 SEED = 42                    # the selection seed
 FROZEN_EPOCHS = 9            # best epoch of D_attempt1 (seed 42), counted from 1
+OFFICIAL_D_VAL_WAPE = 41.273096   # D_attempt1, the official seed-42 result used for the decision
 EXPECTED_VAL_ROWS = 142_411
 EXPECTED_TEST_ROWS = 232_327
 
@@ -65,7 +66,7 @@ def load_tables():
 def prepare_refit(refit_df, test_df):
     """Learn the preparation from fit + validation rows only (refit_df),
     then apply it, frozen, to the test rows. Nothing is learned from test."""
-    stats_r = dl.fit_prep(refit_df)
+    stats_r = dl.fit_prep(refit_df)                              # fit + validation rows only
     X_refit, y_refit = dl.apply_prep(refit_df, stats_r)
     X_test, _ = dl.apply_prep(test_df, stats_r)
     card_r = dl.cardinalities(stats_r)
@@ -80,11 +81,12 @@ def prepare_refit(refit_df, test_df):
     return X_refit, y_refit, X_test, card_r, n_numeric
 
 
-def refit_and_test_once():
-    """Path A, task 12: refit D with seed 42 for exactly 9 epochs, score the test ONCE,
-    write the four v2 files. Validation predictions come from a model trained on fit rows
-    only (as in T13), so they are out-of-sample. Run only after Raghad's explicit approval."""
-    import time
+def refit_and_test_once(valpred_attempt=1):
+    """Path A, task 12 (option A): refit D with seed 42 for exactly 9 epochs, score the test ONCE,
+    write the four v2 files. Validation predictions come from a model trained on fit rows only
+    (as in T13), so they are out-of-sample. That validation-prediction run is a new training
+    attempt and is logged in dl_run_log_v2.csv as D_valpred_attempt<N>.
+    Run only after Raghad's explicit approval."""
     import tensorflow as tf
     import matplotlib.pyplot as plt
     from src import dl_log
@@ -92,7 +94,9 @@ def refit_and_test_once():
     # 1) Guards, BEFORE any data is loaded
     paths = v2_paths()
     write_guard(paths)
-    assert tf.config.list_physical_devices("GPU"), "no GPU: the final run must use the T4"
+    gpus = tf.config.list_physical_devices("GPU")
+    assert gpus, "no GPU: the final run must use the T4"
+    gpu = tf.config.experimental.get_device_details(gpus[0]).get("device_name", "GPU")
     log = dl_log.BudgetLog(config.DL_RUN_LOG_V2, budget_minutes=dl.BUDGET_TOTAL_MIN)
     used_before = log.used_minutes()
     assert log.can_start(), "60-minute budget already spent"
@@ -102,20 +106,51 @@ def refit_and_test_once():
     fit_df, val_df, test_df, refit_df = load_tables()
     bm = pd.read_csv(config.BASELINE_METRICS)
 
-    # 3) Validation predictions: D trained on fit rows only, seed 42 (out-of-sample, as in T13)
-    stats = dl.fit_prep(fit_df)
+    # 3) Validation predictions (option A): a NEW training attempt, logged in dl_run_log_v2.csv.
+    #    Same procedure as D_attempt1 (dl.train_validation_run, as used by tune_one): config D,
+    #    seed 42, fit-only preprocessing statistics, explicit validation data, early stopping on
+    #    validation loss (patience 3, best weights restored), at most 30 epochs, 10-minute limit.
+    run_id = f"{WINNER}_valpred_attempt{valpred_attempt}"
+    stats = dl.fit_prep(fit_df)                                  # fit rows only
     X_fit, y_fit = dl.apply_prep(fit_df, stats)
     X_val, y_val = dl.apply_prep(val_df, stats)
-    model_v, hist_v, best_epoch, min_v = dl.train_validation_run(
-        cfg, X_fit, y_fit, X_val, y_val, dl.cardinalities(stats), X_fit["numeric"].shape[1],
-        seed=SEED)
-    assert not hist_v.time_limit_reached, "validation run stopped by the time limit"
-    val_pred = dl.to_units(model_v, X_val)
-    val_metrics = dl.score_predictions(val_df, val_pred, "validation")
-    print("validation run: best epoch", best_epoch, "| frozen epochs for the refit:", FROZEN_EPOCHS)
-    if best_epoch != FROZEN_EPOCHS:
-        print("NOTE: best epoch differs from D_attempt1 (GPU runs are not perfectly repeatable). "
-              "The refit still uses", FROZEN_EPOCHS, "as decided.")
+    row = {"run_id": run_id, "config": WINNER, "seed": SEED, "status": "failed",
+           "start_time": pd.Timestamp.now(tz="UTC").isoformat(), "end_time": None,
+           "epochs_run": 0, "best_epoch": None, "best_val_loss": None, "val_count_mae": None,
+           "val_count_wape": None, "train_minutes": 0.0, "gpu": gpu,
+           "note": "validation-prediction rerun for v2 (task 12, option A); "
+                   f"official D seed-42 WAPE stays {OFFICIAL_D_VAL_WAPE}"}
+    t0 = pd.Timestamp.now(tz="UTC")
+    try:
+        model_v, hist_v, best_epoch, min_v = dl.train_validation_run(
+            cfg, X_fit, y_fit, X_val, y_val, dl.cardinalities(stats), X_fit["numeric"].shape[1],
+            seed=SEED)
+        row.update(epochs_run=len(hist_v.history["loss"]), best_epoch=best_epoch,
+                   best_val_loss=float(min(hist_v.history["val_loss"])), train_minutes=float(min_v))
+        if hist_v.time_limit_reached:
+            row["status"] = "stopped_time"
+        else:
+            val_pred = dl.to_units(model_v, X_val)
+            val_metrics = dl.score_predictions(val_df, val_pred, "validation")
+            ov_v = val_metrics[val_metrics["family"] == "COUNT_OVERALL"].iloc[0]
+            row.update(status="completed", val_count_mae=float(ov_v["MAE"]),
+                       val_count_wape=float(ov_v["WAPE_percent"]))
+    except Exception as exc:
+        row["train_minutes"] = max(row["train_minutes"],
+                                   (pd.Timestamp.now(tz="UTC") - t0).total_seconds() / 60)
+        row["note"] += f"; {type(exc).__name__}: {exc}"
+        raise
+    finally:
+        row["end_time"] = pd.Timestamp.now(tz="UTC").isoformat()
+        log.add(row)                                             # every attempt is logged
+        print("logged:", row["run_id"], row["status"], "| minutes", round(row["train_minutes"], 2))
+    assert row["status"] == "completed", "validation-prediction run did not complete: nothing scored on test"
+    print(f"validation-prediction run: best epoch {best_epoch} (D_attempt1: {FROZEN_EPOCHS}) | "
+          f"val WAPE {row['val_count_wape']:.6f} (official D_attempt1: {OFFICIAL_D_VAL_WAPE})")
+    if best_epoch != FROZEN_EPOCHS or abs(row["val_count_wape"] - OFFICIAL_D_VAL_WAPE) > 1e-6:
+        print("NOTE: differs from D_attempt1 (GPU runs are not perfectly repeatable). Report both "
+              "values. The selection decision and the frozen", FROZEN_EPOCHS, "epochs do not change.")
+    assert log.can_start(), "60-minute budget spent after the validation-prediction run"
 
     # 4) Refit on fit + validation: D, seed 42, exactly 9 epochs
     X_refit, y_refit, X_test, card_r, n_numeric = prepare_refit(refit_df, test_df)
@@ -164,8 +199,9 @@ def refit_and_test_once():
     # 8) Summary
     train_min = min_v + min_r
     ov = metrics[metrics["family"] == "COUNT_OVERALL"].set_index("period")
-    print(f"training minutes: validation {min_v:.2f} | refit {min_r:.2f} | total {train_min:.2f}"
-          f" | budget used incl. tuning {used_before + train_min:.2f} of {dl.BUDGET_TOTAL_MIN}")
+    print(f"training minutes: validation-prediction run {min_v:.2f} | refit {min_r:.2f} | "
+          f"total {train_min:.2f} | budget used incl. tuning {used_before + train_min:.2f} "
+          f"of {dl.BUDGET_TOTAL_MIN}")
     print(f"COUNT_OVERALL WAPE: validation {ov.loc['validation', 'WAPE_percent']:.4f}"
           f" | test {ov.loc['test', 'WAPE_percent']:.4f}")
     for p in paths.values():
