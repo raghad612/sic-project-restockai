@@ -346,9 +346,10 @@ Per family (test, final): coverage ranges from 76.02% (HOME CARE) to 79.41% (DEL
 
 - Width: mean q90 - q10 is 27.10 units on test count families; the median actual sale is 13.0 units per store-item-day. The range is about twice a typical sale, so an order set at q90 would be much larger than typical sales; T19 should take this into account.
 - The correction changes some intervals (final coverage 78.57% vs raw 78.34% on test), so final coverage is not a measure of the models themselves.
-- q10_raw is below 0 in 15,668 of 165,512 test count-family rows (9.5%), most often in low-selling families (FROZEN FOODS, LIQUOR,WINE,BEER, CLEANING). The correction sets these to 0, so most q10 changes come from this (15,668) and few from crossings (315).
+- q10_raw is below 0 in 15,668 of 165,512 test count-family rows (9.5%), most often in low-selling count families (LIQUOR,WINE,BEER, CLEANING). The correction sets these to 0, so most q10 changes come from this (15,668) and few from crossings (315).
 - q50 is the T10 L1 model, a median approximation, not a fitted alpha 0.5 model.
 - One fixed test period and one seed. Validation chose the tree counts and is not fully fresh (item selection and EDA used data to 2017-04-30).
+- The test period was scored twice: the first run was rerun to fix sorting and clipping, with the same models and tree counts, and nothing was changed because of test results.
 
 ## Example (5 rows of the real final table)
 
