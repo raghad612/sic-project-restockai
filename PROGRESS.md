@@ -2,6 +2,23 @@
 
 Newest first. Each entry: done, decisions, open issues.
 
+## 2026-12-08
+
+**Done:** T11 LightGBM quantile forecasts (Issue #39). Owners: Fatima and Zahraa. Added src/lgbm_quantiles.py, src/quantiles.py and the T11 paths in src/config.py; src/lgbm.py unchanged. STUB first (lgbm_quantiles_stub_v1.parquet, synthetic placeholder). Saved in restockai-work/outputs: lgbm_quantiles_raw_v1.parquet (374,738 rows), lgbm_quantiles_v1.parquet (374,738 rows), lgbm_q10_model_v1.txt, lgbm_q90_model_v1.txt, lgbm_quantiles_metrics_v1.csv, lgbm_quantiles_run_log_v1.csv. Check notebook: notebooks/07_quantiles_check_fatima_zahraa.ipynb (outputs cleared).
+
+**Decisions:**
+- (a) q50 = T10 regression_l1 predictions by key (median approximation, not alpha 0.5), never altered: checked equal to T10 with no tolerance.
+- (b) q10 / q90: objective quantile, alpha 0.1 / 0.9, T10 chosen settings, set B, NaN to 0. q10: 1186 trees (early stopping), validation quantile loss 1.791084, fit 3.02 min, refit 3.07 min. q90: 1491 trees (no early stop within the 1,500 cap), validation quantile loss 3.158616, fit 3.61 min, refit 4.14 min.
+- (c) Final = min/max correction around q50, no sorting. q10 changed in 15,983 test rows (9.66%), q90 in 240 (0.15%).
+- (d) Extra file lgbm_quantiles_run_log_v1.csv records tree counts, validation metric and times.
+
+**Open:**
+- q90 did not stop early (best iteration 1,491 of the 1,500 cap): more trees might help slightly. Not tried, because the card fixes the settings.
+
+**For report section 3.3 Modeling / 3.5 Testing:** Two LightGBM quantile models (alpha 0.1 and 0.9) around the T10 point forecast give a low-middle-high range for every scored store-item-day. On test count families, 78.57% of actual sales fall inside q10-q90 (validation 78.47%), with a mean width of 27.10 units. Raw outputs crossed q50 in 0.33% of test rows; a min/max correction around q50 fixes the order without retraining.
+
+**What did not work:** A first run on 8 Dec sorted the three values (which changed q50) and saved raw values clipped at 0. Its outputs were deleted before any review, and the run was repeated with the card's correction and unclipped raw values. Settings, features and tree counts were unchanged (1,186 and 1,491 trees in both runs).
+
 ## 2026-11-29
 
 **Done:** T13 small MLP (Issue #35, PR #37), code in `src/dl.py`. Owners: Ali (feature preparation, steps 1-3) and Raghad (model training, scoring, refit, final run, steps 4-12). Config C (embeddings + Dense 128-64, dropout 0.2, learning rate 0.0005, 12,916 parameters) was trained on fit rows, chosen on validation count-family WAPE, refit on fit + validation rows, frozen at 5 epochs, and scored once on test. Files in restockai-work/outputs: `dl_predictions_v1.parquet` (374,738 rows), `dl_metrics_v1.csv` (31 rows), `dl_model_v1.keras`, `dl_history_v1.png`, `dl_run_log_v1.csv`; five rows added to DATA.md. Documented in `notes/results-dl.md`; walkthrough notebook `notebooks/06_dl_mlp_raghad_ali.ipynb` (outputs cleared, no cell writes to Drive). `requirements.txt` now has tensorflow 2.21.0 and keras 3.13.2. Scored rows equal the baseline's: validation 142,411 (count-family 101,562), test 232,327 (count-family 165,512). Official numbers, re-scored with `src/evaluate.py` after T10 merged (same result as the saved file, largest difference 7.1e-15 in WAPE): count-family WAPE validation 42.1239% (baseline 59.2370%), test 45.9783% (baseline 59.0879%); MAE validation 10.3200 (baseline 14.5125), test 11.2457 (baseline 14.4521).
