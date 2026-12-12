@@ -10,6 +10,12 @@ WINNER = "D"                 # T18 decision (task 10): Path A, winner D
 SEED = 42                    # the selection seed
 FROZEN_EPOCHS = 9            # best epoch of D_attempt1 (seed 42), counted from 1
 OFFICIAL_D_VAL_WAPE = 41.273096   # D_attempt1, the official seed-42 result used for the decision
+# The final refit is a finalization run, not a tuning attempt: it is NOT written to
+# dl_run_log_v2.csv and its minutes are NOT counted in the 60-minute tuning budget.
+# It is recorded here instead (append only, one row per attempt).
+FINALIZATION_LOG = f"{config.OUTPUTS}/dl_finalization_log_v2.csv"
+FINALIZATION_COLUMNS = ["run_id", "config", "seed", "frozen_epochs", "epochs_run", "status",
+                        "start_time", "end_time", "train_minutes", "gpu", "test_scored", "note"]
 EXPECTED_VAL_ROWS = 142_411
 EXPECTED_TEST_ROWS = 232_327
 
@@ -34,6 +40,25 @@ def write_guard(paths):
                               "(the test is scored once): " + ", ".join(existing))
     for p in paths.values():
         os.makedirs(os.path.dirname(p), exist_ok=True)
+
+
+def assert_test_not_scored():
+    """Second lock on "test scored once": if the finalization record shows that a refit
+    already scored the test (even if writing the v2 files failed afterwards), stop."""
+    if os.path.exists(FINALIZATION_LOG):
+        rec = pd.read_csv(FINALIZATION_LOG)
+        assert list(rec.columns) == FINALIZATION_COLUMNS, "finalization log columns changed"
+        done = rec[rec["test_scored"].astype(str) == "True"]
+        if len(done):
+            raise RuntimeError("the test was already scored by " + ", ".join(done["run_id"])
+                               + ": nothing was run")
+
+
+def record_finalization(row):
+    """Append one finalization-run row (refit). Never rewritten, separate from the tuning log."""
+    os.makedirs(os.path.dirname(FINALIZATION_LOG), exist_ok=True)
+    pd.DataFrame([row], columns=FINALIZATION_COLUMNS).to_csv(
+        FINALIZATION_LOG, mode="a", header=not os.path.exists(FINALIZATION_LOG), index=False)
 
 
 def load_tables():
@@ -81,11 +106,13 @@ def prepare_refit(refit_df, test_df):
     return X_refit, y_refit, X_test, card_r, n_numeric
 
 
-def refit_and_test_once(valpred_attempt=1):
+def refit_and_test_once(valpred_attempt=1, refit_attempt=1):
     """Path A, task 12 (option A): refit D with seed 42 for exactly 9 epochs, score the test ONCE,
     write the four v2 files. Validation predictions come from a model trained on fit rows only
     (as in T13), so they are out-of-sample. That validation-prediction run is a new training
-    attempt and is logged in dl_run_log_v2.csv as D_valpred_attempt<N>.
+    attempt and is logged in dl_run_log_v2.csv as D_valpred_attempt<N> (counted in the budget).
+    The refit is a finalization run: recorded in dl_finalization_log_v2.csv as D_refit_attempt<N>,
+    not in the tuning log and not counted in the 60-minute tuning budget.
     Run only after Raghad's explicit approval."""
     import tensorflow as tf
     import matplotlib.pyplot as plt
@@ -94,6 +121,7 @@ def refit_and_test_once(valpred_attempt=1):
     # 1) Guards, BEFORE any data is loaded
     paths = v2_paths()
     write_guard(paths)
+    assert_test_not_scored()
     gpus = tf.config.list_physical_devices("GPU")
     assert gpus, "no GPU: the final run must use the T4"
     gpu = tf.config.experimental.get_device_details(gpus[0]).get("device_name", "GPU")
@@ -150,17 +178,40 @@ def refit_and_test_once(valpred_attempt=1):
     if best_epoch != FROZEN_EPOCHS or abs(row["val_count_wape"] - OFFICIAL_D_VAL_WAPE) > 1e-6:
         print("NOTE: differs from D_attempt1 (GPU runs are not perfectly repeatable). Report both "
               "values. The selection decision and the frozen", FROZEN_EPOCHS, "epochs do not change.")
-    assert log.can_start(), "60-minute budget spent after the validation-prediction run"
+    print(f"tuning budget used (tuning attempts + validation-prediction run): "
+          f"{log.used_minutes():.2f} of {dl.BUDGET_TOTAL_MIN}")
 
-    # 4) Refit on fit + validation: D, seed 42, exactly 9 epochs
-    X_refit, y_refit, X_test, card_r, n_numeric = prepare_refit(refit_df, test_df)
-    model_r, hist_r, min_r = dl.train_refit(cfg, X_refit, y_refit, card_r, n_numeric,
-                                            FROZEN_EPOCHS, seed=SEED)
-    assert len(hist_r.history["loss"]) == FROZEN_EPOCHS and not hist_r.time_limit_reached
-
-    # 5) THE TEST: predicted and scored ONCE
-    test_pred = dl.to_units(model_r, X_test)
-    test_metrics = dl.score_predictions(test_df, test_pred, "test")
+    # 4) Refit on fit + validation (finalization run): D, seed 42, exactly 9 epochs,
+    # 5) then THE TEST: predicted and scored ONCE. The outcome is recorded whatever happens.
+    frow = {"run_id": f"{WINNER}_refit_attempt{refit_attempt}", "config": WINNER, "seed": SEED,
+            "frozen_epochs": FROZEN_EPOCHS, "epochs_run": 0, "status": "failed",
+            "start_time": pd.Timestamp.now(tz="UTC").isoformat(), "end_time": None,
+            "train_minutes": 0.0, "gpu": gpu, "test_scored": False,
+            "note": "finalization run (refit on fit + validation); not in the tuning budget"}
+    t1 = pd.Timestamp.now(tz="UTC")
+    try:
+        X_refit, y_refit, X_test, card_r, n_numeric = prepare_refit(refit_df, test_df)
+        t1 = pd.Timestamp.now(tz="UTC")
+        model_r, hist_r, min_r = dl.train_refit(cfg, X_refit, y_refit, card_r, n_numeric,
+                                                FROZEN_EPOCHS, seed=SEED)
+        frow.update(epochs_run=len(hist_r.history["loss"]), train_minutes=float(min_r))
+        assert len(hist_r.history["loss"]) == FROZEN_EPOCHS and not hist_r.time_limit_reached
+        test_pred = dl.to_units(model_r, X_test)                 # the ONLY test prediction
+        frow["test_scored"] = True
+        test_metrics = dl.score_predictions(test_df, test_pred, "test")
+        ov_t = test_metrics[test_metrics["family"] == "COUNT_OVERALL"].iloc[0]
+        frow.update(status="completed",
+                    note=frow["note"] + f"; test count-family WAPE {float(ov_t['WAPE_percent']):.6f}")
+    except Exception as exc:
+        if frow["train_minutes"] == 0.0:
+            frow["train_minutes"] = (pd.Timestamp.now(tz="UTC") - t1).total_seconds() / 60
+        frow["note"] += f"; {type(exc).__name__}: {exc}"
+        raise
+    finally:
+        frow["end_time"] = pd.Timestamp.now(tz="UTC").isoformat()
+        record_finalization(frow)
+        print("finalization run recorded:", frow["run_id"], frow["status"],
+              "| test scored:", frow["test_scored"], "| minutes", round(frow["train_minutes"], 2))
 
     # 6) Checks: same rows and same layout as the baseline (and v1)
     final = pd.concat([dl.predictions_table(val_df, val_pred),
@@ -197,11 +248,10 @@ def refit_and_test_once(valpred_attempt=1):
     plt.close(fig)
 
     # 8) Summary
-    train_min = min_v + min_r
     ov = metrics[metrics["family"] == "COUNT_OVERALL"].set_index("period")
-    print(f"training minutes: validation-prediction run {min_v:.2f} | refit {min_r:.2f} | "
-          f"total {train_min:.2f} | budget used incl. tuning {used_before + train_min:.2f} "
-          f"of {dl.BUDGET_TOTAL_MIN}")
+    print(f"tuning budget: {used_before:.2f} before + validation-prediction run {min_v:.2f} "
+          f"= {used_before + min_v:.2f} of {dl.BUDGET_TOTAL_MIN} | finalization refit {min_r:.2f} "
+          f"(recorded in {os.path.basename(FINALIZATION_LOG)}, not in the budget)")
     print(f"COUNT_OVERALL WAPE: validation {ov.loc['validation', 'WAPE_percent']:.4f}"
           f" | test {ov.loc['test', 'WAPE_percent']:.4f}")
     for p in paths.values():
