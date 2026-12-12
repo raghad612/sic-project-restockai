@@ -88,22 +88,27 @@ def load_tables():
     return fit_df, val_df, test_df, refit_df
 
 
-def prepare_refit(refit_df, test_df):
-    """Learn the preparation from fit + validation rows only (refit_df),
-    then apply it, frozen, to the test rows. Nothing is learned from test."""
+def prepare_refit(refit_df):
+    """Learn the preparation from fit + validation rows only (refit_df) and apply it to them.
+    The test rows are NOT touched here: they are prepared only after the refit has finished."""
     stats_r = dl.fit_prep(refit_df)                              # fit + validation rows only
     X_refit, y_refit = dl.apply_prep(refit_df, stats_r)
-    X_test, _ = dl.apply_prep(test_df, stats_r)
     card_r = dl.cardinalities(stats_r)
     n_numeric = X_refit["numeric"].shape[1]
-
     assert n_numeric == 13, f"expected 13 numeric inputs, got {n_numeric}"
-    assert len(X_test["numeric"]) == EXPECTED_TEST_ROWS, "test rows lost in preparation"
-
-    unseen = {k: int((X_test[k] == 0).sum()) for k in dl.CATEGORY_KEYS}
     print("numeric inputs:", n_numeric, "| cardinalities:", card_r)
+    return stats_r, X_refit, y_refit, card_r, n_numeric
+
+
+def prepare_test(test_df, stats_r):
+    """Called only AFTER train_refit has finished. Applies the frozen fit + validation statistics
+    to the test rows (apply_prep also reads the test target; it is discarded here and used only
+    for scoring). Nothing is fitted on test."""
+    X_test, _ = dl.apply_prep(test_df, stats_r)
+    assert len(X_test["numeric"]) == EXPECTED_TEST_ROWS, "test rows lost in preparation"
+    unseen = {k: int((X_test[k] == 0).sum()) for k in dl.CATEGORY_KEYS}
     print("test rows with a category unseen in fit + validation (index 0):", unseen)
-    return X_refit, y_refit, X_test, card_r, n_numeric
+    return X_test
 
 
 def refit_and_test_once(valpred_attempt=1, refit_attempt=1):
@@ -199,12 +204,13 @@ def refit_and_test_once(valpred_attempt=1, refit_attempt=1):
             "note": "finalization run (refit on fit + validation); not in the tuning budget"}
     t1 = pd.Timestamp.now(tz="UTC")
     try:
-        X_refit, y_refit, X_test, card_r, n_numeric = prepare_refit(refit_df, test_df)
+        stats_r, X_refit, y_refit, card_r, n_numeric = prepare_refit(refit_df)
         t1 = pd.Timestamp.now(tz="UTC")
         model_r, hist_r, min_r = dl.train_refit(cfg, X_refit, y_refit, card_r, n_numeric,
                                                 FROZEN_EPOCHS, seed=SEED)
         frow.update(epochs_run=len(hist_r.history["loss"]), train_minutes=float(min_r))
         assert len(hist_r.history["loss"]) == FROZEN_EPOCHS and not hist_r.time_limit_reached
+        X_test = prepare_test(test_df, stats_r)                  # test touched only after the refit
         test_pred = dl.to_units(model_r, X_test)                 # the ONLY test prediction
         frow["test_scored"] = True
         test_metrics = dl.score_predictions(test_df, test_pred, "test")
