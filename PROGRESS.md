@@ -65,6 +65,22 @@ Newest first. Each entry: done, decisions, open issues.
 **For report section 3.3 Modeling:** Six XGBoost configurations were compared using chronological validation, the same 18 features and shared scoring rules as LightGBM. S6, using depth 8, learning rate 0.1, row and feature subsampling of 0.8, achieved the lowest validation count-family WAPE (40.720759%) and MAE of 9.976213. Early stopping selected 582 trees. Total tuning fit time was 101.56 seconds on a Tesla T4 GPU. No test scoring was performed during Stage 2.
 
 
+## 2026-12-08
+
+**Done:** T11 LightGBM quantile forecasts (Issue #39). Owners: Fatima and Zahraa. Added src/lgbm_quantiles.py, src/quantiles.py and the T11 paths in src/config.py; src/lgbm.py unchanged. STUB first (lgbm_quantiles_stub_v1.parquet, synthetic placeholder). Saved in restockai-work/outputs: lgbm_quantiles_raw_v1.parquet (374,738 rows), lgbm_quantiles_v1.parquet (374,738 rows), lgbm_q10_model_v1.txt, lgbm_q90_model_v1.txt, lgbm_quantiles_metrics_v1.csv, lgbm_quantiles_run_log_v1.csv. Check notebook: notebooks/07_quantiles_check_fatima_zahraa.ipynb (outputs cleared).
+
+**Decisions:**
+- (a) q50 = T10 regression_l1 predictions by key (median approximation, not alpha 0.5), never altered: checked equal to T10 with no tolerance.
+- (b) q10 / q90: objective quantile, alpha 0.1 / 0.9, T10 chosen settings, set B, NaN to 0. q10: 1186 trees (early stopping), validation quantile loss 1.791084, fit 3.02 min, refit 3.07 min. q90: 1491 trees (no early stop within the 1,500 cap), validation quantile loss 3.158616, fit 3.61 min, refit 4.14 min.
+- (c) Final = min/max correction around q50, no sorting. q10 changed in 15,983 test rows (9.66%), q90 in 240 (0.15%).
+- (d) Extra file lgbm_quantiles_run_log_v1.csv records tree counts, validation metric and times.
+
+**Open:**
+- q90 did not stop early (best iteration 1,491 of the 1,500 cap): more trees might help slightly. Not tried, because the card fixes the settings.
+
+**For report section 3.3 Modeling / 3.5 Testing:** Two LightGBM quantile models (alpha 0.1 and 0.9) around the T10 point forecast give a low-middle-high range for every scored store-item-day. On test count families, 78.57% of actual sales fall inside q10-q90 (validation 78.47%), with a mean width of 27.10 units. Raw outputs crossed q50 in 0.33% of test rows; a min/max correction around q50 fixes the order without retraining.
+
+**What did not work:** A first run on 8 Dec sorted the three values (which changed q50) and saved raw values clipped at 0. Its outputs were deleted before any review, and the run was repeated with the card's correction and unclipped raw values. Settings, features and tree counts were unchanged (1,186 and 1,491 trees in both runs).
 
 ## 2026-11-29
 

@@ -554,3 +554,63 @@ The following files were generated during Stage 3 in `restockai-work/outputs`:
 All files were saved without overwriting existing artifacts. The saved model was reloaded to verify its tree count.
 
 Stage 4 documentation uses existing official results only. No additional training, prediction or test scoring was performed.
+
+---
+
+# T11 LightGBM quantile forecasts (q10, q50, q90)
+
+One table with a low (q10), middle (q50) and high (q90) forecast for every scored store-item-day: 374,738 rows (validation 142,411, test 232,327), the same scored rows as T10.
+
+## Method
+
+- q50 = the T10 regression_l1 predictions, taken by key from lgbm_predictions_v1.parquet. It is a median approximation, not an alpha 0.5 model, and it is never recomputed, averaged or altered.
+- q10 and q90 = two LightGBM models with objective "quantile", alpha 0.1 and 0.9, the T10 chosen settings (learning_rate 0.1, num_leaves 31, min_child_samples 100, feature_fraction 0.8, bagging_fraction 0.8, bagging_freq 1, n_estimators 1500, seed 42), feature set B and onpromotion NaN = 0, all imported from src/lgbm.py.
+- Tree count chosen on validation only (early stopping 50, cap 1,500). Validation forecasts come from the fit-only models (1,521,769 fit rows). Test forecasts come from models refit on fit + validation (1,664,215 rows) with the tree count fixed. Test was scored once per final model and changed nothing.
+- Raw = model output with no correction or clipping (lgbm_quantiles_raw_v1.parquet). Final = q10 = min(max(q10_raw, 0), q50), q50 unchanged, q90 = max(q90_raw, q50, 0). A simple order fix, not retraining.
+- q10: 1186 trees (early stopping), validation quantile loss 1.791084, fit 3.02 min, refit 3.07 min
+- q90: 1491 trees (no early stop within the 1,500 cap), validation quantile loss 3.158616, fit 3.61 min, refit 4.14 min
+
+## Results, count families (headline)
+
+Raw numbers describe the models; final numbers describe the table we ship. Coverage = share of rows with q10 <= actual <= q90 (80% is a reference, not a guarantee). Width = mean of q90 - q10, in units.
+
+| Period | Version | Rows | Coverage (%) | Mean width | Pinball q10 | Pinball q50 | Pinball q90 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| validation | raw | 101,562 | 78.36 | 27.35 | 1.7593 | 5.0213 | 3.5021 |
+| validation | final | 101,562 | 78.47 | 27.31 |  |  |  |
+| test | raw | 165,512 | 78.34 | 27.13 | 1.7474 | 5.0949 | 3.5340 |
+| test | final | 165,512 | 78.57 | 27.10 |  |  |  |
+
+Crossings on raw values and values below 0:
+
+| Period | Rows | q10_raw > q50 | q50 > q90_raw | Either | q10_raw < 0 | q90_raw < 0 |
+|---|---:|---:|---:|---:|---:|---:|
+| validation | 101,562 | 120 | 95 | 209 (0.21%) | 7,398 | 64 |
+| test | 165,512 | 315 | 240 | 547 (0.33%) | 15,668 | 186 |
+
+Rows changed by the correction:
+
+| Period | Rows | q10 changed | q90 changed |
+|---|---:|---:|---:|
+| validation | 101,562 | 7,518 (7.40%) | 95 (0.09%) |
+| test | 165,512 | 15,983 (9.66%) | 240 (0.15%) |
+
+Per family (test, final): coverage ranges from 76.02% (HOME CARE) to 79.41% (DELI). Full per-family numbers are in lgbm_quantiles_metrics_v1.csv.
+
+## Limitations
+
+- Width: mean q90 - q10 is 27.10 units on test count families; the median actual sale is 13.0 units per store-item-day. The range is about twice a typical sale, so an order set at q90 would be much larger than typical sales; T19 should take this into account.
+- The correction changes some intervals (final coverage 78.57% vs raw 78.34% on test), so final coverage is not a measure of the models themselves.
+- q10_raw is below 0 in 15,668 of 165,512 test count-family rows (9.5%), most often in low-selling families (FROZEN FOODS, LIQUOR,WINE,BEER, CLEANING). The correction sets these to 0, so most q10 changes come from this (15,668) and few from crossings (315).
+- q50 is the T10 L1 model, a median approximation, not a fitted alpha 0.5 model.
+- One fixed test period and one seed. Validation chose the tree counts and is not fully fresh (item selection and EDA used data to 2017-04-30).
+
+## Example (5 rows of the real final table)
+
+| date       |   store_nbr |   item_nbr | family    |   perishable |   q10 |   q50 |   q90 |
+|:-----------|------------:|-----------:|:----------|-------------:|------:|------:|------:|
+| 2017-06-09 |          36 |    1012473 | CLEANING  |            0 |  0    |  4.27 | 31.87 |
+| 2017-04-21 |          27 |    2010511 | GROCERY I |            0 |  3.66 |  8.08 | 13.08 |
+| 2017-06-20 |          50 |    1158720 | GROCERY I |            0 |  0    |  0.02 |  0.23 |
+| 2017-04-30 |          11 |    1473479 | PRODUCE   |            1 |  0.04 |  2.55 |  9.08 |
+| 2017-04-25 |          31 |    1958181 | BEVERAGES |            0 |  7.54 | 16.71 | 35.53 |
