@@ -130,3 +130,59 @@ The official files come from the first run, made with the code of the Colab note
 A rerun of the whole script (`python -m src.dl`, same seed) into a scratch folder gave slightly different numbers (validation 42.1344%, test 45.7655%), because GPU runs are not perfectly repeatable. The official files were not replaced. The official run log has the rows A, B, C and C_refit. A run of the script appends rows named `C_script_val` and `C_script_refit`, so those rows are not in the official log.
 
 After the last code change (asserts and shared scoring code) the training functions and `run_final` were not run again. Only the preparation, table and scoring functions were checked on the real data.
+
+
+## 12. T18 tuning (validation only, one session, Tesla T4)
+
+Validation count-family WAPE, chosen on seed 42 only. Rule fixed in advance: a candidate qualifies if C_ref WAPE - candidate WAPE >= 0.20 points; if several qualify, the lowest WAPE wins. All numbers are from `dl_run_log_v2.csv` (rounded to 4 decimals).
+
+### 12.1 Configurations
+
+| Config | Hidden layers | Dropout | Learning rate | Parameters | Change vs C |
+|---|---|---|---|---|---|
+| C (C_ref) | 128, 64 | 0.2 | 0.0005 | 12,916 | reference |
+| D | 256, 128 | 0.2 | 0.0005 | 41,716 | wider |
+| E | 128, 64 | 0.1 | 0.0005 | 12,916 | less dropout |
+| F | 128, 64, 32 | 0.2 | 0.0005 | 14,964 | deeper |
+| G | 256, 128, 64 | 0.2 | 0.0005 | 49,908 | wider and deeper (B's layers with C's dropout and learning rate) |
+
+All use embedding sizes 4 (family, class, store) and 3 (weekday, month).
+
+### 12.2 All attempts
+
+| run_id | Config | Seed | Status | Epochs run | Best epoch | Best val loss | Val count MAE | Val count WAPE | Minutes |
+|---|---|---|---|---|---|---|---|---|---|
+| C_ref_attempt1 | C_ref | 42 | completed | 8 | 5 | 0.4825 | 10.3176 | 42.1141 | 0.73 |
+| D_attempt1 | D | 42 | completed | 12 | 9 | 0.4754 | 10.1115 | 41.2731 | 1.14 |
+| E_attempt1 | E | 42 | completed | 11 | 8 | 0.4788 | 10.2194 | 41.7132 | 1.04 |
+| F_attempt1 | F | 42 | completed | 22 | 19 | 0.5338 | 12.3505 | 50.4122 | 1.91 |
+| G_attempt1 | G | 42 | completed | 11 | 8 | 0.5159 | 11.8517 | 48.3762 | 1.23 |
+| D_seed43_attempt1 | D | 43 | completed | 13 | 10 | 0.4762 | 10.1363 | 41.3742 | 1.14 |
+| D_seed44_attempt1 | D | 44 | completed | 10 | 7 | 0.4811 | 10.4077 | 42.4822 | 0.87 |
+
+7 attempts, all completed on their first attempt (no failed or stopped attempts, no reruns). Training minutes used: 8.07 of 60.
+
+### 12.3 Decision rule (seed 42)
+
+| Config | Val count WAPE | C_ref - candidate | Qualifies (>= 0.20) |
+|---|---|---|---|
+| C_ref | 42.1141 | reference | - |
+| D | 41.2731 | +0.8410 | yes |
+| E | 41.7132 | +0.4009 | yes |
+| F | 50.4122 | -8.2981 | no |
+| G | 48.3762 | -6.2621 | no |
+
+Decision (task 10): Path A, winner D (D and E qualify; D has the lower WAPE). C_ref reproduces T13's config C closely (validation WAPE 42.1141 vs 42.1239).
+
+### 12.4 Config D across seeds
+
+| Seed | Role | Epochs run | Best epoch | Val count WAPE |
+|---|---|---|---|---|
+| 42 | selection seed | 12 | 9 | 41.2731 |
+| 43 | extra seed | 13 | 10 | 41.3742 |
+| 44 | extra seed | 10 | 7 | 42.4822 |
+
+- Seed 42 (selection seed, reported separately): 41.2731
+- Seeds 43 and 44: mean 41.9282, sample std (ddof=1) 0.7834
+- All three seeds (descriptive only): mean 41.7098, sample std (ddof=1) 0.6708, range 1.2091
+- Seed 42 was used to choose D, so the seed 43 and 44 results are descriptive and subject to selection bias. C_ref was run with seed 42 only.
