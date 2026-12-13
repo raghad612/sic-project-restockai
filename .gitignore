@@ -23,3 +23,6 @@ __pycache__/
 
 # os s
 .DS_Store
+
+# local report prep (facts pack, WBS export, figures), never committed
+report_prep/

@@ -18,7 +18,7 @@ test_scored is set right after the test prediction, before the scoring, the outp
 - (h) Test isolation during tuning: features are read with date <= VAL_END. Test-period rows that share a parquet row group may be decoded, are dropped at load, asserted absent (max date <= 2017-04-30) and never reach preparation, training, prediction or scoring.
 
 **Open:**
-- Raghad's explanation above the tune_one cell in notebook 09 (task 14); PR "T18: MLP tuning" (Closes #41).
+- PR "T18: MLP tuning" (Closes #41) remains open, pending review and merge.
 - Model comparison and verdict are left to T14.
 - D's three-seed range (1.2091) is larger than its seed-42 gain over C_ref (0.8410). C_ref has one seed only, so this is not a like-for-like comparison, and D is not claimed to be reliably better than C.
 - F and G (three hidden layers) scored far worse than C_ref, with validation loss high from the first epoch (F 0.6256, G 0.5990 at epoch 1, against about 0.49 for C_ref, D and E). B in T13, also three layers, scored 48.4828. No cause is claimed.
@@ -28,6 +28,112 @@ test_scored is set right after the test prediction, before the scoring, the outp
 **For report section 3.3 Modeling / 3.5 Testing:** A validation-only tuning round compared config C, rerun in the same session as C_ref (42.11%), with four variants that each change one aspect: wider D (41.27%), less dropout E (41.71%), deeper F (50.41%) and wider and deeper G (48.38%), all validation count-family WAPE with seed 42. D passed the 0.20-point rule and was chosen. With seeds 42, 43 and 44, D scored 41.27-42.48% (mean 41.71%, sample std 0.67); seed 42 selected D, so these results are descriptive, and D is not claimed to be reliably better than C. The refit of D on fit + validation, frozen at 9 epochs and scored once, gives test count-family WAPE 43.11% (MAE 10.54), on the same scored rows as MLP v1 (C) 45.98%, LightGBM 41.66% and the lag_7 baseline 59.09%. The comparison between models is T14.
 
 **What did not work:** Deeper networks: F (128-64-32) and G (256-128-64) scored 8.30 and 6.26 points worse than C_ref on validation. One extra seed of the winner, D seed 44 (42.4822), scored worse than C_ref with seed 42 (42.1141). The validation-prediction rerun of D did not reproduce D_attempt1 (best epoch 16 instead of 9).
+## 2026-12-11 — T19 decision layer (Issue #44)
+
+**Status:** Done
+
+**Done:** T19 decision layer on branch `nour/t19-decision-layer`. Stage 0 (Nour): the final T11 table `lgbm_quantiles_v1.parquet` was verified (8 columns in order, 374,738 rows, validation 142,411, test 232,327, no nulls, no duplicate keys, no crossing, non-finite or negative quantiles, perishable only 0/1, 15 families); printout posted on #44. Stage A.1 (Nour): `src/decision.py` with `validate_forecasts(df, policy)`, `resolve_stock(df, stock, stock_mode)` and `recommend_orders(df, policy, stock=None, stock_mode=None)` (commits c82f12e, 2a04a37). Stage A.2 (Leen): `tests/test_decision.py` covering every case in the issue plus the 7 Dec 11 additions, and `save_orders(out, path, overwrite=False)` added to `src/decision.py` (commit 1717b79); `python -m pytest tests/ -q`: 79 passed. Stage B (Leen, results reviewed by Nour): one full run on commit 1717b79 with `stock_mode="demo_zero"`; `orders_v1.parquet` saved in restockai-work/outputs and reloaded identically; all pre-save checks passed. Stage C (Nour): T19 section in `notes/results.md`, row in `DATA.md`, this entry, notebook `notebooks/09_decision_check_nour_leen.ipynb` with outputs cleared.
+
+**Decisions:**
+- (a) DEMO policy: perishable items use q50, non-perishable items use q90, passed in as the `policy` argument, never hard-coded. `rule_used` is `perishable_q50` or `nonperishable_q90`.
+- (b) `validate_forecasts(df, policy)` takes the policy as a second argument so it can check that the policy names valid forecast columns (accepted by Raghad on Dec 11).
+- (c) q10, q50 and q90 are validated and never repaired: invalid input raises ValueError with the failure count and up to 3 example keys. They are copied unchanged into the output.
+- (d) Family check: src/evaluate.py and src/config.py have no complete list of the 15 families (checked on main and the T11 and T17 branches), so no second list was created and `unit_type()` was not changed. Only null or empty family names are rejected (Raghad, Dec 11).
+- (e) Stock: no stock table is allowed only with the explicit `stock_mode="demo_zero"` (DEMO, stock 0). A provided stock table needs exactly one finite, non-negative value per forecast key; extra stock rows are ignored; a stock table together with a stock_mode, or a single scalar value, raises an error. Stock values are copied back by position, so forecast columns keep their exact values and dtypes.
+- (f) DEMO rounding: count families round UP (tolerance 1e-9 inside the ceiling only); kg and mixed families are not rounded. Zero orders are always positive 0.0.
+- (g) `save_orders` refuses to overwrite unless `overwrite=True` (same pattern as src/lgbm.py) and checks the exact output columns.
+- (h) src/config.py was not edited (Raghad, Dec 11). Values used: input `f"{OUTPUTS}/lgbm_quantiles_v1.parquet"`, output `f"{OUTPUTS}/orders_v1.parquet"` and DEMO policy `{"perishable": "q50", "nonperishable": "q90"}` as notebook variables in notebook 09; DEMO rounding `ROUND_UP_UNIT_TYPES = ["count"]` and `CEIL_TOLERANCE = 1e-9` in src/decision.py.
+
+**Open:**
+- A new, unrecognized family would currently fall back to "count" in `unit_type()` and be rounded up. Stage 0 checked that all 15 families in the real data are known.
+- The T19 paths and DEMO settings are not in src/config.py yet. Intended merge order: T11, T17, T18, then T19; the exact paths and settings used are recorded in decision (h).
+- All DEMO assumptions (policy, zero stock, rounding, timing) are not validated against operational data. Evidence for a real ordering policy (per-quantile calibration, inventory history, lead times, business costs) is deferred.
+- Waste/stockout simulation, promotion scenarios, explanations (T21) and app integration (T20) are outside T19.
+- Sales are not necessarily demand: stockouts can censor observed sales.
+
+**What did not work:**
+- Pasting code into Colab cells cut lines at the `<` character, which caused a SyntaxError; the stock check was rewritten with `np.less(values, 0)`. After the first commit, src/decision.py was edited only in VS Code and Colab cloned the branch, so the tested code is the committed code.
+- The issue's unknown-family check could not be implemented with the existing mapping (`unit_type()` returns "count" for any name); replaced by the null/empty family check after Raghad's Dec 11 decision.
+
+**For report section 2.4 System Design / 3.3 Modeling / 3.5 Testing:** A demonstration decision layer (`src/decision.py`) turns the T11 forecast range into a recommended order per store-item-day: perishable items use q50, non-perishable items use q90, order_qty = max(0, selected - stock_on_hand), count families rounded up, kg and mixed not rounded. With DEMO zero stock, the full run produced 374,738 rows (validation 142,411, test 232,327): nonperishable_q90 232,120 rows, perishable_q50 142,618 rows; mean order_qty 36.41 units (count, 267,074 rows), 30.83 kg (kg, 104,279 rows), 36.89 (mixed, 3,385 rows); zero-order share 0.66% (2,461 rows). 79 unit tests pass. This is a demonstration policy, not an optimized or validated ordering policy; no savings, waste, stockout or cost figures are computed.
+
+## 2026-12-08 — T17 Stages 3 and 4
+
+**Done:** T17 XGBoost point forecast (Issue #40), Stage 3 final refit and test scoring by Leen, and Stage 4 results documentation by Nour. Reviewer: Zahraa. Stage 3 implementation committed in `9ccf34a` on `leen/t17-xgb`. The selected S6 configuration was frozen at 582 trees. The fit-only validation model reproduced the Stage 2 validation count-family WAPE of 40.720759% exactly at the reported precision. The final model was refitted on fit + validation rows, excluding flagged rows, and test was scored once. All prediction integrity checks passed. Three final artifacts were saved in restockai-work/outputs and registered in DATA.md. Updated `notes/results.md` with early-stopping information for all six tuning configurations, official final results, per-family MAE and WAPE comparisons with LightGBM and MLP v1, and comparison limitations. No existing outputs were overwritten, and no additional training or scoring was performed during Stage 4.
+
+**Decisions:**
+- (a) Frozen configuration: SET_B (18 features), objective `reg:absoluteerror`, max_depth 8, learning_rate 0.1, subsample 0.8, colsample_bytree 0.8, 582 trees, seed 42.
+- (b) Both the fit-only validation model and the final refit use exactly 582 trees, without early stopping or validation eval_set.
+- (c) Stage 3 introduced a validation reproduction tolerance of 0.03 WAPE percentage points. Zahraa accepted this threshold during the PR review on 2026-12-10, as it is above the observed GPU variation and below the S6-S2 validation WAPE gap. Her independent validation-only run reproduced the Stage 2 WAPE of 40.720759%, with a difference of 0.000000 points at the reported precision. This open point is resolved.
+- (d) All six Stage 2 configurations stopped early before reaching the 1,500-tree cap. The selected S6 configuration trained 632 trees including the 50-round patience window, with 582 best trees retained for the frozen configuration.
+- (e) Scored rows match the baseline: validation 142,411 (count-family 101,562), test 232,327 (count-family 165,512). No missing or negative predictions; prediction keys match the baseline. The saved model was reloaded and verified to contain 582 trees.
+- (f) Official XGBoost count-family results: validation MAE 9.976213 and WAPE 40.720759%; test MAE 9.919372 and WAPE 40.555770%.
+- (g) LightGBM and MLP v1 comparison values were copied from existing documentation without recomputation. Kg and mixed families remain separate from COUNT_OVERALL. PREPARED FOODS has no scored test rows.
+- (h) XGBoost S6 reached its best validation performance at 582 trees and stopped after 632 rounds, including the 50-round patience window. LightGBM configuration 5 reached the 1,500-tree cap while validation performance was still improving. A larger tree budget might have improved LightGBM further, potentially narrowing the observed 1.11-percentage-point test WAPE gap. Both final refits use fixed tree counts, so the comparison remains approximate.
+- (i) Results remain in `notes/results.md`. Both versions must be preserved if T11 introduces documentation conflicts during the merge.
+- (j) Final artifacts: `xgb_predictions_v1.parquet` (374,738 rows), `xgb_metrics_v1.csv` (31 rows), and `xgb_model_v1.json`.
+- (k) Review follow-up (`0f543bc`, Leen): `--validation-only` no longer requires `--overwrite`, and normal runs still refuse to overwrite existing outputs. Training and scoring code are unchanged, so no Colab rerun was needed.
+
+**What did not work:**
+- Increasing min_child_weight to 100 and reducing learning_rate to 0.05 did not improve validation WAPE relative to S2. Increasing max_depth to 10 with min_child_weight 100 recovered some performance but did not outperform S2.
+- A CPU/GPU device mismatch warning occurred during prediction, causing fallback to DMatrix prediction. The warning was non-fatal and all integrity checks passed.
+- No tuning configurations failed or exceeded the time budget. No validation reproduction or final prediction integrity checks failed.
+
+**Open:**
+- Only one random seed was evaluated. Validation overlaps upstream item selection and EDA and was used for configuration selection and early stopping.
+- The upstream limitation concerning future-dependent flagged filled rows influencing later lag features remains.
+- The test period is a shared holdout previously evaluated by other models, not a newly independent test dataset.
+- Final model comparison and selection belong to T14. No overall model-selection verdict is made in T17.
+
+**For report section 3.3 Modeling / 3.5 Testing:** One global XGBoost point forecasting model predicts next-day sales per store-item using 18 features, categorical support, histogram-based trees and an absolute-error objective. Six configurations were evaluated on chronological validation using a single seed. S6 was selected exclusively by validation count-family WAPE, with max_depth 8, learning_rate 0.1, subsample 0.8, colsample_bytree 0.8 and 582 best trees. Total tuning fit time was 101.56 seconds on a Tesla T4 GPU. The final model was refitted on fit + validation rows with exactly 582 trees and scored once on test. Count-family WAPE was 40.720759% on validation and 40.555770% on test, with MAE of 9.976213 and 9.919372, respectively. The corresponding test WAPE values for the naive lag_7 baseline, LightGBM and MLP v1 were 59.087923%, 41.661813% and 45.9783%. All models use the same eligible scoring rows. Per-family results and comparison limitations are documented in `notes/results.md`. Final model selection is reserved for T14.
+
+
+
+## 2026-12-08
+
+**Done:** T17 XGBoost point forecast, Stage 2 (hyperparameter tuning). Owner: Nour; Stage 1 implementation by Leen; reviewer: Zahraa. All six configurations were evaluated using `src/xgb.py` on Colab with an NVIDIA Tesla T4 GPU and XGBoost 3.4.1. Notebook: `notebooks/08_xgb_tuning_nour.ipynb` (outputs cleared). All validation row checks passed: 142,411 eligible rows, including 101,562 count-family rows. Three tuning artifacts were saved in restockai-work/outputs and registered in DATA.md. No existing outputs were overwritten.
+
+**Decisions:**
+- (a) Reused feature set B (18 features), the chronological split, shared categorical representations, missing onpromotion mapped to 0, and scoring through `src/evaluate.py`.
+- (b) Used objective `reg:absoluteerror`, histogram tree method, categorical support, seed 42, maximum 1,500 trees and early stopping patience of 50 rounds.
+- (c) Selected S6 exclusively by validation count-family WAPE: max_depth 8, learning_rate 0.1, subsample 0.8, colsample_bytree 0.8.
+- (d) S6 achieved validation count-family WAPE 40.720759% and MAE 9.976213, with a best tree count of 582.
+- (e) All six configurations completed within the budget. Total fit time: 101.56 seconds; total experiment time: 106.61 seconds. No failed or over-budget configurations.
+- (f) The selected configuration and fixed tree count of 582 are handed over to Stage 3 for refitting on fit + validation rows, excluding flagged rows.
+
+**What did not work:**
+- Increasing min_child_weight to 100 worsened validation WAPE compared with S2.
+- Increasing max_depth to 10 with min_child_weight 100 recovered some performance but did not outperform S2.
+- Reducing learning_rate to 0.05 did not improve WAPE compared with S2.
+- A non-fatal CPU/GPU device mismatch warning occurred during prediction. Prediction and validation checks completed successfully.
+
+**Open:**
+- Stage 3: Leen to complete the final refit with the selected configuration and fixed tree count, and score test once.
+- Stage 4: Nour to document the per-family test comparison with LightGBM and MLP using the existing saved results.
+- Zahraa's review and the T17 PR merge remain pending.
+- Validation is not fully fresh because upstream item selection and EDA used data through 2017-04-30.
+- The upstream limitation concerning flagged zero-filled rows influencing later lag features remains.
+- Only one random seed was evaluated; small differences between configurations should not be overstated.
+
+**For report section 3.3 Modeling:** Six XGBoost configurations were compared using chronological validation, the same 18 features and shared scoring rules as LightGBM. S6, using depth 8, learning rate 0.1, row and feature subsampling of 0.8, achieved the lowest validation count-family WAPE (40.720759%) and MAE of 9.976213. Early stopping selected 582 trees. Total tuning fit time was 101.56 seconds on a Tesla T4 GPU. No test scoring was performed during Stage 2.
+
+
+## 2026-12-08
+
+**Done:** T11 LightGBM quantile forecasts (Issue #39). Owners: Fatima and Zahraa. Added src/lgbm_quantiles.py, src/quantiles.py and the T11 paths in src/config.py; src/lgbm.py unchanged. STUB first (lgbm_quantiles_stub_v1.parquet, synthetic placeholder). Saved in restockai-work/outputs: lgbm_quantiles_raw_v1.parquet (374,738 rows), lgbm_quantiles_v1.parquet (374,738 rows), lgbm_q10_model_v1.txt, lgbm_q90_model_v1.txt, lgbm_quantiles_metrics_v1.csv, lgbm_quantiles_run_log_v1.csv. Check notebook: notebooks/07_quantiles_check_fatima_zahraa.ipynb (outputs cleared).
+
+**Decisions:**
+- (a) q50 = T10 regression_l1 predictions by key (median approximation, not alpha 0.5), never altered: checked equal to T10 with no tolerance.
+- (b) q10 / q90: objective quantile, alpha 0.1 / 0.9, T10 chosen settings, set B, NaN to 0. q10: 1186 trees (early stopping), validation quantile loss 1.791084, fit 3.02 min, refit 3.07 min. q90: 1491 trees (no early stop within the 1,500 cap), validation quantile loss 3.158616, fit 3.61 min, refit 4.14 min.
+- (c) Final = min/max correction around q50, no sorting. q10 changed in 15,983 test rows (9.66%), q90 in 240 (0.15%).
+- (d) Extra file lgbm_quantiles_run_log_v1.csv records tree counts, validation metric and times.
+
+**Open:**
+- q90 did not stop early (best iteration 1,491 of the 1,500 cap): more trees might help slightly. Not tried, because the card fixes the settings.
+
+**For report section 3.3 Modeling / 3.5 Testing:** Two LightGBM quantile models (alpha 0.1 and 0.9) around the T10 point forecast give a low-middle-high range for every scored store-item-day. On test count families, 78.57% of actual sales fall inside q10-q90 (validation 78.47%), with a mean width of 27.10 units. Raw outputs crossed q50 in 0.33% of test rows; a min/max correction around q50 fixes the order without retraining.
+
+**What did not work:** A first run on 8 Dec sorted the three values (which changed q50) and saved raw values clipped at 0. Its outputs were deleted before any review, and the run was repeated with the card's correction and unclipped raw values. Settings, features and tree counts were unchanged (1,186 and 1,491 trees in both runs).
 
 ## 2026-11-29
 
