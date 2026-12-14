@@ -18,9 +18,11 @@ from app.views import orders as orders_view
 from app.views import whatif as whatif_view
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-st.set_page_config(page_title="ReStock AI", page_icon=":material/inventory_2:", layout="wide",
+ASSETS = os.path.join(HERE, "assets")     # official brand files, copied from branding/final (see branding/README.md)
+st.set_page_config(page_title="ReStock AI", page_icon=os.path.join(ASSETS, "favicon.png"), layout="wide",
                    initial_sidebar_state="collapsed")
 
+LOGO_HEIGHT = 26    # px, in the top navigation bar
 PATH = logic.orders_source()
 
 
@@ -93,7 +95,7 @@ def context_bar():
 
 def main():
     ui.inject_css()
-    st.logo(os.path.join(HERE, "assets", "logo.svg"), size="large")
+    st.logo(os.path.join(ASSETS, "logo.svg"), size=LOGO_HEIGHT)
     # The page functions read `ctx`, which is assigned below before nav.run() calls them
     # (a closure looks the name up when it is called, not when it is defined).
     nav = st.navigation([
