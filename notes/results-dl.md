@@ -148,6 +148,8 @@ Validation count-family WAPE, chosen on seed 42 only. Rule fixed in advance: a c
 
 All use embedding sizes 4 (family, class, store) and 3 (weekday, month).
 
+Note: `build_model` adds dropout after every hidden layer except the last, so C, D and E have one dropout layer and F and G have two. D and E change one aspect of C; F is not only deeper (it also has a second dropout layer), and G changes width, depth and the number of dropout layers.
+
 ### 12.2 All attempts
 
 | run_id | Config | Seed | Status | Epochs run | Best epoch | Best val loss | Val count MAE | Val count WAPE | Minutes |
@@ -224,6 +226,7 @@ Test WAPE by family (%):
 
 - Re-scored with `src/evaluate.py` from `dl_predictions_v2.parquet` (374,738 rows): same 31 rows and order as `dl_metrics_v2.csv`, largest difference 3.6e-15 in MAE and 7.1e-15 in WAPE.
 - Files (restockai-work/outputs): dl_predictions_v2.parquet, dl_metrics_v2.csv, dl_model_v2.keras (refit model of config D), dl_history_v2.png, dl_run_log_v2.csv, dl_finalization_log_v2.csv. Code: `src/dl_final.py` (`refit_and_test_once`). v1 files unchanged.
+- Keras version: `dl_model_v2.keras` was saved with Keras 3.15.1 (the Colab runtime of the final run), while `requirements.txt` pins keras 3.13.2 and `dl_model_v1.keras` was saved with 3.13.2. Loading the v2 model under 3.13.2 was not tested.
 
 ### 12.6 Interpretation (Raghad)
 
