@@ -10,6 +10,12 @@ Allowed facts only: q10, q50, q90, stock_on_hand, rule_used, order_qty, family, 
 """
 import re
 
+import os
+
+from src.decision import OUTPUT_COLUMNS
+
+EXPLAINED_COLUMNS = OUTPUT_COLUMNS + ["explanation"]
+
 # placeholders every explanation must contain (perishable and rule_used are expressed in words)
 REQUIRED_PLACEHOLDERS = ["family", "q10", "q50", "q90", "stock_on_hand", "order_qty"]
 NUMBER_PLACEHOLDERS = ["q10", "q50", "q90", "stock_on_hand", "order_qty"]
@@ -132,3 +138,53 @@ def validate(text, row):
         problems.append(f"too long: {n_words} words > {MAX_WORDS}")
 
     return problems
+
+
+
+# ---------------------------------------------------------------------------
+# building and saving the explained table
+# ---------------------------------------------------------------------------
+
+def choose_text(row, rewrite=None):
+    """Return (filled explanation, source).
+    source is "llm" only if the rewrite passes validate(); otherwise the template is used.
+    The template itself is validated too, so a broken template can never be saved."""
+    if rewrite is not None and validate(rewrite, row) == []:
+        return fill(rewrite, row), "llm"
+    template = build_template(row)
+    problems = validate(template, row)
+    if problems:
+        raise ValueError(f"template failed validation: {problems}")
+    return fill(template, row), "template"
+
+
+def add_explanations(orders, rewrites=None):
+    """Return a copy of the T19 orders table with one extra column, explanation.
+    The 12 original columns are never modified.
+    rewrites: optional {row index label: text with placeholders} from Stage 2."""
+    if list(orders.columns) != OUTPUT_COLUMNS:
+        raise ValueError(f"columns must be exactly {OUTPUT_COLUMNS}, got {list(orders.columns)}")
+    if rewrites is None:
+        rewrites = {}
+
+    labels = list(orders.index)
+    records = orders.to_dict("records")
+    texts = []
+    for i in range(len(records)):
+        text, source = choose_text(records[i], rewrites.get(labels[i]))
+        texts.append(text)
+
+    out = orders.copy()
+    out["explanation"] = texts
+    return out
+
+
+def save_explained(out, path, overwrite=False):
+    """Save the explained table as parquet (same pattern as save_orders in src/decision.py).
+    Raises ValueError if the columns are not exactly EXPLAINED_COLUMNS in the agreed order."""
+    if list(out.columns) != EXPLAINED_COLUMNS:
+        raise ValueError(f"columns must be exactly {EXPLAINED_COLUMNS}, got {list(out.columns)}")
+    if os.path.exists(path) and not overwrite:
+        raise FileExistsError(f"{path} already exists. Use overwrite=True to replace it.")
+    out.to_parquet(path, index=False)
+    
