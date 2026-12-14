@@ -1,0 +1,27 @@
+# ReStock AI theme: palette from the project brief (see app/theme.py for the full token set).
+[theme]
+base = "light"
+primaryColor = "#6B2191"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F7F8FA"
+textColor = "#1F2430"
+linkColor = "#6B2191"
+borderColor = "#E4E7EC"
+showWidgetBorder = true
+baseRadius = "6px"
+buttonRadius = "6px"
+font = "sans-serif"
+baseFontSize = 15
+dataframeBorderColor = "#E4E7EC"
+dataframeHeaderBackgroundColor = "#F7F8FA"
+redColor = "#B42318"
+greenColor = "#17713F"
+orangeColor = "#93560A"
+blueColor = "#175CD3"
+violetColor = "#6B2191"
+
+[client]
+toolbarMode = "minimal"
+
+[browser]
+gatherUsageStats = false

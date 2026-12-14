@@ -1,0 +1,88 @@
+/* layout: use the width for tables, keep the top compact */
+[data-testid="stMainBlockContainer"] { max-width: 1680px; padding: 4.2rem 2rem 2rem; }
+[data-testid="stMain"] { background: var(--rs-surface); }
+[data-testid="stHeader"] { background: var(--rs-surface); border-bottom: 1px solid var(--rs-border); }
+[data-testid="stVerticalBlock"] { gap: .75rem; }
+h1 { font-size: 1.5rem !important; font-weight: 650 !important; letter-spacing: -.01em; padding: 0 !important; margin: 0; }
+.stMarkdown p, label p { font-variant-numeric: tabular-nums; }
+
+/* keyboard focus: always visible */
+:focus-visible { outline: 2px solid var(--rs-purple-i) !important; outline-offset: 2px; }
+
+/* small field labels */
+[data-testid="stWidgetLabel"] p { font-size: .75rem; font-weight: 600; color: var(--rs-sup); text-transform: none; }
+
+/* page header */
+.rs-page-head { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 12px; margin:0; }
+.rs-page-head h1 { margin:0; }
+.rs-sub { color: var(--rs-sup); font-size:.9rem; }
+.rs-sub b { color: var(--rs-text2); font-weight:600; }
+
+/* notices */
+.rs-notice { display:flex; gap:10px; align-items:flex-start; border:1px solid; border-radius:var(--rs-radius);
+  padding:9px 12px; font-size:.875rem; line-height:1.4; }
+.rs-notice b { font-weight:650; }
+/*STATUS*/
+
+/* chips */
+.rs-chips { display:flex; flex-wrap:wrap; gap:8px; justify-content:flex-end; align-items:center; min-height:40px; }
+.rs-chip { display:inline-flex; align-items:center; gap:6px; border:1px solid var(--rs-border); border-radius:999px;
+  padding:3px 10px; font-size:.8rem; font-weight:550; color:var(--rs-text2); background:var(--rs-surface); white-space:nowrap; }
+.rs-chip.rs-warning, .rs-chip.rs-info, .rs-chip.rs-success, .rs-chip.rs-danger { font-weight:600; }
+
+/* KPI tiles are real buttons (they filter the table) */
+[class*="st-key-kpi_"] button { width:100%; min-height:64px; justify-content:flex-start; text-align:left; align-items:flex-start;
+  background:var(--rs-surface); border:1px solid var(--rs-border); border-radius:var(--rs-radius-lg); padding:10px 14px;
+  color:var(--rs-sup); box-shadow:none; }
+[class*="st-key-kpi_"] button:hover { border-color:var(--rs-purple-i); background:var(--rs-purple-s); color:var(--rs-text2); }
+[class*="st-key-kpi_"] button > div, [class*="st-key-kpi_"] button span { justify-content:flex-start !important; text-align:left; width:100%; }
+[class*="st-key-kpi_"] button [data-testid="stMarkdownContainer"] { white-space:normal; text-align:left; width:100%; }
+[class*="st-key-kpi_"] button br { display:none; }
+[class*="st-key-kpi_"] button p { font-size:.8rem; line-height:1.25; margin:0; text-align:left; }
+[class*="st-key-kpi_"] button p strong { display:block; font-size:1.6rem; line-height:1.15; color:var(--rs-text); font-weight:650;
+  font-variant-numeric:tabular-nums; }
+[class*="st-key-kpi_"][class*="_active"] button { border:2px solid var(--rs-purple); background:var(--rs-purple-s); padding:9px 13px; color:var(--rs-text2); }
+[class*="st-key-kpi_"][class*="_active"] button p strong { color:var(--rs-purple); }
+
+/* static summary tiles (What-if) */
+.rs-stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:12px; }
+.rs-stat { display:flex; align-items:center; gap:10px; border:1px solid var(--rs-border); border-radius:var(--rs-radius-lg); padding:8px 14px; background:var(--rs-surface); }
+.rs-stat .n { font-size:1.35rem; font-weight:650; line-height:1.15; font-variant-numeric:tabular-nums; color:var(--rs-text); }
+.rs-stat .n .of { font-size:.9rem; color:var(--rs-sup); font-weight:400; }
+.rs-stat .l { font-size:.8rem; color:var(--rs-sup); line-height:1.35; }
+.rs-stat .l b { color:var(--rs-text2); font-weight:600; font-variant-numeric:tabular-nums; }
+.rs-stat.hot { border-color:var(--rs-purple-l); background:var(--rs-purple-s); }
+.rs-stat.hot .n { color:var(--rs-purple); }
+
+/* detail panel */
+.rs-panel { border:1px solid var(--rs-border); border-radius:var(--rs-radius-lg); padding:16px; background:var(--rs-surface); }
+.rs-panel h3 { margin:0 0 2px; font-size:1.05rem; font-weight:650; }
+.rs-panel .meta { color:var(--rs-sup); font-size:.85rem; }
+.rs-bigorder { margin:12px 0 4px; display:flex; align-items:baseline; gap:8px; }
+.rs-bigorder .n { font-size:2.1rem; font-weight:700; color:var(--rs-purple); line-height:1; font-variant-numeric:tabular-nums; }
+.rs-bigorder .u { color:var(--rs-text2); font-size:.95rem; }
+.rs-why { color:var(--rs-text2); font-size:.9rem; line-height:1.45; margin:6px 0 14px; }
+.rs-sec { font-size:.72rem; font-weight:650; text-transform:uppercase; letter-spacing:.05em; color:var(--rs-sup); margin:12px 0 6px; }
+.rs-range { position:relative; height:10px; border-radius:5px; background:var(--rs-muted); border:1px solid var(--rs-border); margin:8px 2px 6px; }
+.rs-range .band { position:absolute; top:-1px; bottom:-1px; background:var(--rs-purple-l); border:1px solid var(--rs-purple-i); border-radius:5px; }
+.rs-range .mark { position:absolute; top:-5px; width:3px; height:18px; background:var(--rs-purple); border-radius:2px; transform:translateX(-1px); }
+.rs-rangelab { display:flex; justify-content:space-between; gap:8px; font-size:.82rem; color:var(--rs-sup); }
+.rs-rangelab b { display:block; color:var(--rs-text); font-weight:650; font-variant-numeric:tabular-nums; font-size:.95rem; }
+.rs-kv { display:grid; grid-template-columns:auto 1fr; gap:4px 14px; font-size:.85rem; }
+.rs-kv dt { color:var(--rs-sup); margin:0; } .rs-kv dd { margin:0; text-align:right; color:var(--rs-text); font-variant-numeric:tabular-nums; }
+.rs-fine { color:var(--rs-sup); font-size:.78rem; line-height:1.4; margin-top:10px; }
+
+/* empty state */
+.rs-empty { border:1px dashed var(--rs-border-s); border-radius:var(--rs-radius-lg); padding:28px; text-align:center;
+  color:var(--rs-sup); background:var(--rs-muted); }
+.rs-empty b { display:block; color:var(--rs-text); font-size:1rem; margin-bottom:4px; }
+
+/* strategy description under a segmented control */
+.rs-blurb { color:var(--rs-sup); font-size:.82rem; margin-top:-4px; }
+.rs-sc-title { font-weight:650; font-size:.9rem; color:var(--rs-text); }
+
+/* responsive */
+@media (max-width: 900px) {
+  [data-testid="stMainBlockContainer"] { padding: 4rem 1rem 2rem; }
+  .rs-chips { justify-content:flex-start; }
+}
