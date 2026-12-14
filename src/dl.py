@@ -15,7 +15,8 @@ CONFIG_B = {"hidden_units": [256, 128, 64], "dropout": 0.3, "learning_rate": 0.0
             "embed_dim": 4, "calendar_embed_dim": 3}
 CONFIG_C = {"hidden_units": [128, 64], "dropout": 0.2, "learning_rate": 0.0005,
             "embed_dim": 4, "calendar_embed_dim": 3}
-# ---- T18 tuning candidates (Ali). One change each vs C, same embeddings. ----
+# ---- T18 tuning candidates (Ali). Same embeddings. D and E change one aspect of C; F and G also
+# ---- get a second dropout layer (build_model adds dropout after every hidden layer except the last).
 CONFIG_D = {"hidden_units": [256, 128], "dropout": 0.2, "learning_rate": 0.0005,
             "embed_dim": 4, "calendar_embed_dim": 3}      # wider
 CONFIG_E = {"hidden_units": [128, 64], "dropout": 0.1, "learning_rate": 0.0005,
