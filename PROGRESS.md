@@ -2,6 +2,38 @@
 
 Newest first. Each entry: done, decisions, open issues.
 
+## 2026-12-14 — T21 LLM-assisted recommendation explanations (Issue #50)
+
+**Status:** In progress (Stage 1 done; Stage 2 by Leen, due Dec 16 12:00)
+
+**Done:** Stage 1 (Nour) on branch `nour/t21-explain`. Verified the merged T19 schema in `src/decision.py` and `orders_v1.parquet`: 12 columns, 374,738 rows, `rule_used` nonperishable_q90 232,120 rows and perishable_q50 142,618 rows, `stock_source` demo_zero on every row. `src/explain.py`: `build_template(row)`, `fill(template, row)` and `validate(text, row)` (commit fc1f95d); `choose_text(row, rewrite=None)`, `add_explanations(orders, rewrites=None)` and `save_explained(out, path, overwrite=False)` (commit 217c57d). `tests/test_explain.py` (commit 8946807): 3 fixed rows with expected text; an invented number, each banned example word and each missing placeholder fail validation; a table without the column still works; the original 12 columns are unchanged; plus unknown placeholder, too long, wrong-rule wording, LLM rewrite used only when valid, wrong columns and no-overwrite cases. `python -m pytest tests/ -q`: 106 passed (79 T19 + 27 T21). Full run in Colab on commit 217c57d: `orders_v1_explained.parquet` (374,738 × 13) saved in restockai-work/outputs and reloaded; the 12 original columns are identical to `orders_v1.parquet` (`assert_frame_equal`); 0 missing explanations; max 35 words; 81.6 s.
+
+**Decisions:**
+- (a) Facts come only from q10, q50, q90, stock_on_hand, rule_used, order_qty, family and perishable. One template per `rule_used` value; an unknown rule raises ValueError instead of guessing.
+- (b) The text says "low / middle / high estimate" instead of "q10 / q50 / q90", because labels containing digits would break the "no digits of its own" rule.
+- (c) Number display only: whole numbers plain (21), others with 1 decimal (11.9; 1.25 shows as 1.2). Table values are never changed.
+- (d) Rounding is not mentioned, because it is not an allowed fact. `stock_source` is not mentioned; stock is shown as its number.
+- (e) `validate(text, row)` returns a list of problems (empty = accepted) and checks text that still has placeholders: all 6 placeholders present, no unknown placeholders or stray braces, no digits outside placeholders, no banned claim words (issue examples plus variants, SHAP and driver), at most 50 words after filling. It also requires the DEMO wording ("demonstration policy"; for perishable rows "median approximation", "not a calibrated median") and rejects wrong-rule wording, so an LLM cannot swap high and middle. Posted on #50 for confirmation.
+- (f) `choose_text` uses an LLM rewrite only if it passes `validate`; otherwise the template is used. The template is validated too, so a broken template cannot be saved.
+- (g) `save_explained` refuses to overwrite unless `overwrite=True` and checks the exact 13 columns (same pattern as `save_orders`).
+- (h) src/config.py was not edited. Paths used in Colab: input `restockai-work/outputs/orders_v1.parquet`, output `restockai-work/outputs/orders_v1_explained.parquet`.
+
+**Open:**
+- Decisions (b) to (e) are waiting for Raghad's confirmation on #50.
+- Stage 2 (Leen): one LLM inference, about 20 rewritten rows for the demo store and date, results in `notes/explanations.md`.
+- Integration check (Fatima and Zahraa): set `RESTOCK_ORDERS_PATH` to the explained table and confirm T20 shows the explanation.
+- The banned-word list is a fixed word list; it cannot catch every unsupported claim an LLM might phrase differently.
+- Stage 1 explanations are template-based. They must not be called GenAI in the report unless Stage 2 succeeds.
+
+**What did not work:**
+- Running the tests locally: the Mac's built-in Python 3.9 cannot install the pinned `numpy==2.4.6` and `pandas==2.2.3` (they need Python 3.11+), and Homebrew `python@3.12` failed to build on Intel macOS (Tier 3, mpdecimal compile error). Tests and the full run were done in Colab on the pushed branch instead, so the tested code is the committed code.
+- Re-running the clone cell while Colab's working directory was inside the deleted repo folder broke `git clone`; fixed by `%cd /content` before `rm -rf`.
+- A long paste into VS Code was cut off once, and one file was saved into a nested `tests/tests/` folder; both were caught by checking line counts and `git status` before committing.
+
+**For report section 3.3 Modeling / 3.4:** A template-based explanation layer (`src/explain.py`) adds a plain-language `explanation` column to each recommended order. Python supplies every fact and number (the forecast range q10/q50/q90, stock on hand, the DEMO rule and the order quantity); one fixed template per rule turns them into one sentence, for example: "Demonstration policy: GROCERY I is non-perishable, so the order follows the high estimate. Forecast range: low 4.0, middle 11.9, high 20.4. Stock on hand: 0. Recommended order: 21." Every text is checked by `validate()` (all placeholders present, no digits of its own, no banned claim words, at most 50 words, DEMO wording kept). All 374,738 rows were explained (max 35 words) and the original 12 columns are unchanged. Stage 1 explanations are template-based and not generated by an LLM; the Stage 2 open-weight LLM rewording result will be added by Leen. No savings, waste or accuracy claims are made.
+
+
+
 ## 2026-12-11 — T19 decision layer (Issue #44)
 
 **Status:** Done
