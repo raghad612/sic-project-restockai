@@ -2,6 +2,37 @@
 
 Newest first. Each entry: done, decisions, open issues.
 
+## 2026-12-15 — What-If Scenario Simulator, Level 1 (PR #52)
+
+**Status:** In review (draft PR #52, branch `nour/whatif-llm`). Not merged.
+
+**Done:** Natural-language What-If simulator for inventory scenarios (owner: Nour). A manager types a question; an open-weight LLM reads it into a fixed JSON scenario; Python checks it (grounding in the question, item/group/number validation); T19 `recommend_orders` recalculates the original and the simulated orders; the page shows both side by side; the LLM writes the explanation and Python inserts every number. New files only: `src/whatif/` (schema, rules, llm, interpret, engine, narrate, simulator, page, demo_app, check_llm), `tests/test_whatif.py`, `notebooks/11_whatif_llm_nour.ipynb` (outputs cleared, no writes), `notes/whatif.md`, `notes/whatif_t20_integration.patch`, `requirements-whatif.txt`, and this entry. `python -m pytest tests/ -q`: 154 passed (79 T19 + 75 new). Tested together with a copy of `zahraa/t20-app`: all T20, T19 and What-If tests pass; the optional page runs in the app with the flag on and off.
+
+**Decisions:**
+- (a) Scope Level 1 only: stock on hand (set / add / remove for one item, a product group only when set to zero, or all products only to zero) and the ordering basis (low / expected / high = q10 / q50 / q90) per perishable group. Prices, promotions, forecast changes and retraining are rejected.
+- (b) Every order quantity comes from `src.decision.recommend_orders`. The LLM never calculates. The original is recomputed and must equal the saved `order_qty`, otherwise the comparison is refused; q10, q50 and q90 are checked identical in the saved, original and simulated tables; the input table is never modified.
+- (c) LLM-first with a rules backstop (`RESTOCK_WHATIF_MODE=llm_first`, default). The LLM's reading is used only if every number, item number, ordering level and product group it returns is named in the question and the scenario validates; otherwise the rule parser answers. A price, promotion or forecast question is never simulated. If both read a valid but different scenario, the LLM reading is used with a visible note. `rules_first` remains available.
+- (d) One stock value is never copied to several items: the app asks "which item?" and offers a pick list.
+- (e) Free open-weight models only (no paid API): default `Qwen/Qwen2.5-3B-Instruct` via transformers on Colab, optional 4-bit, or Ollama. With no LLM the rules and the template answer every question.
+- (f) LLM explanations need the key placeholders (item, original and new order; for several products any 2 counts), no own digits, no banned claim words, direction words about the order that match the real change, at most 90 words; otherwise the template. A rejected text is shown under Technical details.
+- (g) No existing file edited apart from this entry; independent of T21 (`src/explain.py` is not imported). The T20 hookup is a separate patch (off by default, guarded import and render), to be applied only after T20 merges, by decision of Fatima and Zahraa.
+
+**Open:**
+- Issue to be created (the proposal asked to discuss scope first); then `Closes #N` in PR #52.
+- A free hosted app (Streamlit Community Cloud, Replit) has no GPU and too little memory for the model, so it would run the rules only. Options under discussion: a free hosted LLM API (e.g. Groq or OpenRouter free tier; team decision, key in deployment secrets) or the Colab demo link (notebook section 7, temporary).
+- T20 integration after T20 merges.
+- All T19 DEMO assumptions (policy, zero stock, rounding, timing) apply to every simulated result; with DEMO zero stock, "zero stock" scenarios change nothing.
+- The data has item numbers and product groups, not product names.
+
+**What did not work:**
+- Run 1 (LLM first, numbers-only grounding, Qwen2.5-1.5B): 9 of 16 labelled questions; the LLM invented a policy for "change the inventory policy", changed both groups when only perishables were named, and answered "unsupported" for valid questions. Fixed by grounding ordering levels and product groups, the rules backstop and more examples.
+- Run 2 (rules first, 1.5B): safe (22 of 22) but the LLM answer was used 0 times. Replaced by LLM-first with the 3B model.
+- Local Mac Python is 3.9.6, too old for the pinned numpy; tests were run on Colab instead.
+- Opening the notebook straight from GitHub could not mount Drive ("credential propagation was unsuccessful"); a copy saved in Drive works.
+- The first notebook section 7 waited forever for the tunnel link; it now reports each step and stops after 60 s.
+
+**For report section 2.4 System Design / 3.3 Modeling / 3.5 Testing:** A GenAI What-If simulator lets a manager ask in plain English how a different stock on hand or ordering basis would change the recommended orders. An open-weight LLM (Qwen2.5-3B-Instruct, Colab T4) reads the question into a fixed JSON scenario and writes the explanation; Python checks every value against the question and the data, and the T19 decision layer calculates every order quantity. On 22 labelled questions (SAMPLE data) the system matched 22 of 22; the LLM read 13 of 22 questions (all valid stock and policy questions) and wrote 4 of 12 explanations; rejected LLM outputs (an invented amount, a wrong direction) were replaced by the rules or the template. On the real T19 output (374,738 rows, 12 stores, 148 dates) all 1,776 store/date slices reproduce the saved `order_qty` exactly through the simulator. 154 unit tests pass, including four deliberately bad fake LLMs that change none of the 22 answers. Simulated results use the T19 demonstration policy and are not measured outcomes.
+
 ## 2026-12-11 — T19 decision layer (Issue #44)
 
 **Status:** Done

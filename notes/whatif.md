@@ -1,6 +1,6 @@
 # What-If Scenario Simulator (Level 1, inventory only): draft for review
 
-Branch `nour/whatif-llm`, made from `main` at f9d6137. **Not merged.** Not reviewed by the team yet.
+Branch `nour/whatif-llm`, made from `main` at f9d6137. Draft PR #52. **Not merged.** Not reviewed by the team yet.
 
 ## What it does
 A manager types a question ("What if I increase my current stock of eggs from 10 to 30 units?"). The system:
@@ -14,7 +14,7 @@ Supported: stock on hand (set / add / remove) for one item, one product group (s
 Rejected: prices, discounts, promotions, demand or forecast changes, weather, holidays, retraining.
 
 ## Isolation (nothing existing is changed)
-- **New files only.** No existing file edited: `src/decision.py`, `src/config.py`, `requirements.txt`, `PROGRESS.md`, `DATA.md`, T20 `app/` and T21 `src/explain.py` are untouched.
+- **New files only**, plus the required entry at the top of `PROGRESS.md`. Untouched: `src/decision.py`, `src/config.py`, `requirements.txt`, `DATA.md` (no shared data file created), `README.md`, `CONTRIBUTING.md`, T20 `app/` and T21 `src/explain.py`.
 - **No T21 dependency.** The simulator has its own explanation module (`src/whatif/narrate.py`), its own LLM code and its own tests. It does not import `src/explain.py`, and T21 does not import it.
 - **Read-only use of project code:** `src.decision.recommend_orders` and the column lists, plus `src.evaluate.unit_type`.
 - **No writes:** no Drive, model, parquet or config files are written; the orders table passed in is never modified (checked on every call).
