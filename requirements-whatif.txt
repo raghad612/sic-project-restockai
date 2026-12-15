@@ -5,4 +5,5 @@ streamlit==1.68.0
 # Optional, only for RESTOCK_WHATIF_LLM=transformers (Colab already has torch):
 # transformers
 # accelerate
+# bitsandbytes   (only for RESTOCK_WHATIF_4BIT=1)
 # Optional, for RESTOCK_WHATIF_LLM=ollama: install Ollama from https://ollama.com (no pip package needed)

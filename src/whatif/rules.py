@@ -1,4 +1,4 @@
-"""Rule-based parser: the fallback when no LLM is available or the LLM answer is invalid.
+"""Rule-based parser: the safety net when no LLM is available or the LLM reading is not usable.
 
 It produces the same RAW dictionary as the LLM (see schema.py) and is checked by the same
 validate_raw(). It understands short, common phrasings only; anything else becomes "unclear".

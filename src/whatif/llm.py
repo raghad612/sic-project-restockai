@@ -3,9 +3,11 @@
 Backends (chosen with the environment variable RESTOCK_WHATIF_LLM):
 - "none" (default): no LLM; the rule parser and template explanation are used.
 - "ollama": a local Ollama server (https://ollama.com). Model from RESTOCK_WHATIF_MODEL,
-  default "qwen2.5:1.5b-instruct"; server from OLLAMA_HOST, default http://localhost:11434.
+  default "qwen2.5:3b-instruct"; server from OLLAMA_HOST, default http://localhost:11434.
 - "transformers": Hugging Face transformers, for Colab (GPU recommended). Model from
-  RESTOCK_WHATIF_MODEL, default "Qwen/Qwen2.5-1.5B-Instruct".
+  RESTOCK_WHATIF_MODEL, default "Qwen/Qwen2.5-3B-Instruct" (about 6 GB on a T4).
+  RESTOCK_WHATIF_4BIT=1 loads the model in 4-bit (needs bitsandbytes), e.g. for
+  "Qwen/Qwen2.5-7B-Instruct" on a T4.
 
 Any backend error is caught by the caller and the rule parser / template is used instead,
 so a missing or broken LLM never stops the simulator.
@@ -17,8 +19,9 @@ import urllib.request
 
 BACKEND_ENV = "RESTOCK_WHATIF_LLM"
 MODEL_ENV = "RESTOCK_WHATIF_MODEL"
-DEFAULT_OLLAMA_MODEL = "qwen2.5:1.5b-instruct"
-DEFAULT_HF_MODEL = "Qwen/Qwen2.5-1.5B-Instruct"
+FOUR_BIT_ENV = "RESTOCK_WHATIF_4BIT"
+DEFAULT_OLLAMA_MODEL = "qwen2.5:3b-instruct"
+DEFAULT_HF_MODEL = "Qwen/Qwen2.5-3B-Instruct"
 TIMEOUT_SECONDS = 60
 MAX_NEW_TOKENS = 300
 
@@ -68,9 +71,17 @@ class TransformersLLM:
         except ImportError as exc:
             raise LLMError("transformers/torch are not installed (pip install transformers torch)") from exc
         self.torch = torch
+        options = {"torch_dtype": "auto", "device_map": "auto"}
+        if os.environ.get(FOUR_BIT_ENV, "").strip() == "1":
+            import importlib.util
+            if importlib.util.find_spec("bitsandbytes") is None:
+                raise LLMError("4-bit loading needs bitsandbytes (pip install bitsandbytes)")
+            from transformers import BitsAndBytesConfig
+            options["quantization_config"] = BitsAndBytesConfig(load_in_4bit=True,
+                                                                bnb_4bit_compute_dtype=torch.float16)
+            self.name += " (4-bit)"
         self.tokenizer = AutoTokenizer.from_pretrained(self.model_name)
-        self.model = AutoModelForCausalLM.from_pretrained(
-            self.model_name, torch_dtype="auto", device_map="auto")
+        self.model = AutoModelForCausalLM.from_pretrained(self.model_name, **options)
 
     def generate(self, system, user, json_mode=False):
         messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]

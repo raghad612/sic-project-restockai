@@ -1,9 +1,14 @@
 """Explanation of a simulation: what changed and why the order is different.
 
-Python writes a template with placeholders such as {order_after}; the numbers are inserted by
-fill(). An optional LLM may only REWORD the template text: its answer must keep exactly the same
-placeholders, contain no digits of its own and no banned claim words, else the template is used.
-This module is separate from T21 (src/explain.py) and does not import it.
+Python writes a fact template with placeholders such as {order_after}. When an LLM is configured,
+it WRITES the explanation from that template; fill() then inserts the numbers. The LLM text is
+accepted when:
+- it keeps the key placeholders (item / original order / new order, or the summary counts),
+  uses no placeholder that is not in the template, and writes no digits of its own;
+- it uses no banned claim words (savings, waste, cost, guarantee, ...);
+- for one product, its direction words agree with the real change (no "increase" for a drop);
+- it is short (at most MAX_WORDS words).
+Otherwise the template is used. This module is separate from T21 (src/explain.py).
 """
 import re
 
@@ -16,15 +21,26 @@ UNIT_WORD = {"count": "units", "kg": "kg", "mixed": "units or kg"}
 MAX_WORDS = 90
 PLACEHOLDER_RE = re.compile(r"\{([a-z0-9_]+)\}")
 BANNED = ["save", "saves", "saving", "savings", "waste", "profit", "loss", "guarantee", "guaranteed",
-          "will sell", "certainly", "definitely", "accurate", "accuracy", "always", "never sell",
+          "will sell", "certainly", "definitely", "accurate", "accuracy", "never sell",
           "revenue", "cost", "costs", "price", "promotion"]
+REQUIRED_SINGLE = ["item", "order_before", "order_after"]
+REQUIRED_SUMMARY = ["n_changed", "n_order_changed"]
+# direction words about the ORDER only ("the order drops", "a higher order"), not about stock
+UP_WORDS = (r"\border\w*\s+(?:\w+\s+){0,3}?(?:increase\w*|rise\w*|rose|grow\w*|goes up|go up|climb\w*|jump\w*)\b"
+            r"|\b(?:higher|larger|bigger|increased)\s+(?:suggested\s+)?order")
+DOWN_WORDS = (r"\border\w*\s+(?:\w+\s+){0,3}?(?:decrease\w*|drop\w*|fall\w*|fell|shrink\w*|goes down|go down|"
+              r"reduce\w*)\b|\b(?:lower|smaller|reduced|decreased)\s+(?:suggested\s+)?order")
 
-REWORD_SYSTEM = """You rewrite a short explanation for a supermarket manager in clear, friendly English.
+REWORD_SYSTEM = """You explain a What-If result to a supermarket manager in clear, friendly English.
+You get facts written with placeholders in curly braces, e.g. {order_after}.
 Strict rules:
-- Keep EVERY placeholder in curly braces exactly as written, e.g. {order_after}. Do not add new ones.
-- Do not write any digits or numbers yourself. Numbers only come from the placeholders.
-- Do not add facts, causes, costs, savings or predictions that are not in the text.
-- At most 3 sentences. Return only the rewritten text."""
+- Write 2 or 3 short sentences that explain what changed and why the suggested order is different.
+- Copy placeholders exactly, with their curly braces. Always use {required}.
+  You may use the other placeholders from the facts; never invent new ones.
+- Never write digits or numbers yourself. Numbers only come from the placeholders.
+- Do not add facts, causes, costs, savings or predictions that are not in the facts.
+- {direction}
+Return only the explanation text."""
 
 
 def fmt(x):
@@ -102,15 +118,22 @@ def fill(template, values):
     return template.format(**values)
 
 
-def validate_reword(text, template):
-    """Problems with an LLM rewording (empty list = accepted)."""
+def validate_reword(text, template, required=None, direction=None):
+    """Problems with an LLM explanation (empty list = accepted).
+    required: placeholders that must appear (default: all placeholders of the template).
+    direction: "up", "down" or "same" for one product; checked against the direction words."""
     problems = []
     if not isinstance(text, str) or not text.strip():
         return ["empty answer"]
-    wanted = sorted(PLACEHOLDER_RE.findall(template))
-    found = sorted(PLACEHOLDER_RE.findall(text))
-    if sorted(set(found)) != sorted(set(wanted)):
-        problems.append(f"placeholders differ: expected {sorted(set(wanted))}, got {sorted(set(found))}")
+    allowed = set(PLACEHOLDER_RE.findall(template))
+    must = set(required) if required is not None else allowed
+    found = set(PLACEHOLDER_RE.findall(text))
+    missing = sorted(must - found)
+    unknown = sorted(found - allowed)
+    if missing:
+        problems.append(f"missing placeholders: {missing}")
+    if unknown:
+        problems.append(f"unknown placeholders: {unknown}")
     rest = PLACEHOLDER_RE.sub(" ", text)
     if "{" in rest or "}" in rest:
         problems.append("stray brace")
@@ -122,7 +145,25 @@ def validate_reword(text, template):
         problems.append(f"banned words: {hits}")
     if len(text.split()) > MAX_WORDS:
         problems.append(f"longer than {MAX_WORDS} words")
+    if direction in ("down", "same") and re.search(UP_WORDS, lower):
+        problems.append("says the order goes up, but it does not")
+    if direction in ("up", "same") and re.search(DOWN_WORDS, lower):
+        problems.append("says the order goes down, but it does not")
     return problems
+
+
+def direction_of(row):
+    if not row["order_changed"]:
+        return "same"
+    return "up" if row["delta"] > 0 else "down"
+
+
+DIRECTION_TEXT = {
+    "up": "The suggested order goes UP. Do not say it drops, decreases or gets lower.",
+    "down": "The suggested order goes DOWN. Do not say it rises, increases or gets higher.",
+    "same": "The suggested order does NOT change. Do not say it rises or drops.",
+    None: "Describe the totals exactly as given; do not say anything rises or drops beyond them.",
+}
 
 
 def explain(simulation, llm=None):
@@ -136,14 +177,18 @@ def explain(simulation, llm=None):
     if len(affected) == 1:
         row = comparison[comparison["item_nbr"] == affected[0]].iloc[0]
         template, values = single_item_template(row)
+        required, direction = REQUIRED_SINGLE, direction_of(row)
     else:
         template, values = summary_template(comparison, affected, totals(comparison, affected))
+        required, direction = REQUIRED_SUMMARY, None
 
     text, source, note = template, "template", None
     if llm is not None:
+        system = REWORD_SYSTEM.replace("{required}", ", ".join("{" + p + "}" for p in required)) \
+                              .replace("{direction}", DIRECTION_TEXT[direction])
         try:
-            answer = llm.generate(REWORD_SYSTEM, template).strip().strip('"')
-            problems = validate_reword(answer, template)
+            answer = llm.generate(system, "Facts:\n" + template).strip().strip('"')
+            problems = validate_reword(answer, template, required, direction)
             if problems:
                 note = "LLM wording rejected (" + "; ".join(problems) + "); template used."
             else:

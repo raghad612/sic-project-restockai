@@ -230,7 +230,8 @@ def counting_llm(payload):
     return CallableLLM(fn, name="fake"), calls
 
 
-def test_rules_answer_first_llm_not_called(orders):
+def test_rules_first_mode_llm_not_called(orders, monkeypatch):
+    monkeypatch.setenv("RESTOCK_WHATIF_MODE", "rules_first")
     llm, calls = counting_llm(stock_raw("set", 99, "family", family="EGGS"))
     a = ask("What if I had 12 eggs in stock?", orders, llm)
     assert a.status == "ok" and a.interpretation.source == "rules"
@@ -238,10 +239,58 @@ def test_rules_answer_first_llm_not_called(orders):
     assert not any("Q:" in c for c in calls)       # understanding step never reached the LLM
 
 
-def test_unsupported_by_rules_is_final(orders):
+def test_rules_first_mode_unsupported_is_final(orders, monkeypatch):
+    monkeypatch.setenv("RESTOCK_WHATIF_MODE", "rules_first")
     llm, calls = counting_llm(stock_raw("set", 20, "family", family="DAIRY"))
     assert ask("What if milk is 20% cheaper?", orders, llm).status == "unsupported"
     assert calls == []
+
+
+# ---- LLM-first (default) ----
+
+def test_llm_first_reads_every_question(orders):
+    llm, calls = counting_llm(stock_raw("set", 12, "family", family="EGGS"))
+    a = ask("What if I had 12 eggs in stock?", orders, llm)
+    assert a.status == "ok" and a.interpretation.source == "llm"
+    assert any("Q:" in c for c in calls)
+    assert row(a, item_of(orders, "EGGS"))["stock_after"] == 12
+
+
+def test_llm_first_disagreement_is_shown(orders):
+    # LLM: add 12; rules: set 12 -> the LLM reading is used and the difference is shown
+    a = ask("What if I had 12 eggs in stock?", orders, fake_llm(stock_raw("add", 12, "family", family="EGGS")))
+    assert a.interpretation.source == "llm" and a.interpretation.scenario.stock.action == "add"
+    assert any("read this question differently" in n for n in a.notes)
+
+
+def test_llm_first_unsupported_topic_never_simulated(orders):
+    # even a grounded, valid LLM scenario is not run when the question is about prices
+    a = ask("What if milk is 20% cheaper and I had 20 units of item 100100?", orders,
+            fake_llm(stock_raw("set", 20, "item", item=100100)))
+    assert a.status == "unsupported"
+
+
+def test_llm_first_unsupported_for_valid_question_falls_back(orders):
+    # Colab Run 1: Qwen said "unsupported" for "What if I had 5 more eggs"
+    payload = {"intent": "unsupported", "stock_change": None, "policy_change": None, "reason": "no stock"}
+    a = ask("What if I had 5 more eggs", orders, fake_llm(payload))
+    assert a.status == "ok" and a.interpretation.source == "rules"
+    assert row(a, item_of(orders, "EGGS"))["stock_after"] == 5
+
+
+@pytest.mark.parametrize("payload", [
+    {"intent": "whatif", "stock_change": None,
+     "policy_change": {"perishable": "expected", "nonperishable": "high"}, "reason": ""},
+    {"intent": "whatif", "stock_change": {"action": "set", "amount": 20, "target": "all", "item_nbr": None,
+                                          "family": None, "stated_current": None},
+     "policy_change": None, "reason": ""},
+    {"intent": "unsupported", "stock_change": None, "policy_change": None, "reason": "no"},
+    "garbage",
+])
+def test_llm_first_bad_llm_changes_no_labelled_answer(payload):
+    from src.whatif.check_llm import run_check
+    result = run_check(llm=fake_llm(payload))
+    assert result["match"].all(), result.loc[~result["match"], ["question", "got", "understood"]].to_string()
 
 
 def test_llm_used_when_rules_ask(orders):
@@ -366,6 +415,28 @@ def test_validate_reword_rules():
     assert validate_reword("We suggest {order_after}.", template)                 # missing placeholder
     assert validate_reword("We suggest {order_after} for {item}, 2 more.", template)   # own digits
     assert validate_reword("This saves money: {order_after} {item}.", template)   # banned word
+    assert validate_reword("Order {order_after} for {item} and {price}.", template)   # unknown placeholder
+
+
+def test_explanation_needs_only_key_placeholders(orders):
+    # Colab Run 2: Qwen left out {selected_after}; that is now allowed
+    def fn(system, user):
+        if "Q:" in user:
+            return json.dumps(stock_raw("set", 30, "family", family="EGGS"))
+        return ("With {stock_after} {unit} already on the shelf, item {item} needs a smaller order: "
+                "{order_after} instead of {order_before}.")
+    a = ask("eggs to 30", orders, CallableLLM(fn))
+    assert a.explanation_source == "llm" and "{" not in a.explanation
+
+
+def test_explanation_wrong_direction_rejected(orders):
+    def fn(system, user):
+        if "Q:" in user:
+            return json.dumps(stock_raw("set", 30, "family", family="EGGS"))
+        return "For item {item} the order rises from {order_before} to {order_after}."
+    a = ask("eggs to 30", orders, CallableLLM(fn))
+    assert a.explanation_source == "template"
+    assert any("goes up" in n for n in a.notes)
 
 
 # ---------------------------------------------------------------------------

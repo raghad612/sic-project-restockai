@@ -63,12 +63,21 @@ def run_check(llm=None, orders=None):
         rows.append({"question": question, "expected": want_status, "got": answer.status,
                      "understood": answer.understood or answer.message[:80], "match": matched,
                      "read_by": source,
-                     "llm_fallback": bool(answer.interpretation and answer.interpretation.llm_error)})
+                     "llm_fallback": bool(answer.interpretation and answer.interpretation.llm_error),
+                     "explained_by": answer.explanation_source or "-"})
     return pd.DataFrame(rows)
+
+
+def summary(result):
+    """One line for the report: matches, how often the LLM read the question and wrote the explanation."""
+    explained = result[result["explained_by"] != "-"]
+    return (f"matched {int(result['match'].sum())} of {len(result)}; "
+            f"read by LLM {int((result['read_by'] == 'llm').sum())} of {len(result)}; "
+            f"explanation written by LLM {int((explained['explained_by'] == 'llm').sum())} of {len(explained)}")
 
 
 if __name__ == "__main__":
     result = run_check()
     pd.set_option("display.width", 200, "display.max_colwidth", 70)
     print(result)
-    print(f"\nmatched {int(result['match'].sum())} of {len(result)}")
+    print("\n" + summary(result))

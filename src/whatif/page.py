@@ -93,8 +93,14 @@ def show_answer(answer, llm_name, orders=None, llm=None, key="askwi"):
         return
 
     source = answer.interpretation.source
+    if source == "llm":
+        reader = f"language model ({llm_name}), checked against the question and the data"
+    elif llm_name != "none":
+        reader = "built-in rules (the language model's reading could not be used)"
+    else:
+        reader = "built-in rules"
     st.markdown(f"**Understood as:** {answer.understood}  \n"
-                f"<small>Read by: {'language model (' + llm_name + ')' if source == 'llm' else 'built-in rules'}. "
+                f"<small>Read by: {reader}. "
                 "Order quantities are always calculated by the decision layer (T19).</small>",
                 unsafe_allow_html=True)
 
@@ -117,8 +123,8 @@ def show_answer(answer, llm_name, orders=None, llm=None, key="askwi"):
         c2.metric("Orders higher", int((affected["delta"] > 1e-9).sum()))
         c3.metric("Orders lower", int((affected["delta"] < -1e-9).sum()))
 
-    label = "Explanation (worded by the language model, numbers checked)" if answer.explanation_source == "llm" \
-        else "Explanation"
+    label = "Explanation (written by the language model; numbers inserted and checked by Python)" \
+        if answer.explanation_source == "llm" else "Explanation"
     st.markdown(f"**{label}**  \n{answer.explanation}")
 
     if len(affected):

@@ -1,24 +1,32 @@
-"""Question -> validated scenario. Rules first; the LLM only when the rules cannot understand.
+"""Question -> validated scenario. The LLM reads every question; Python and the rules are the safety net.
 
-Order (decided after the Colab check on Dec 15: rules 16/16, Qwen2.5-1.5B alone 9/16):
-1. The rule parser reads the question. If it finds a valid scenario (ok) or an unsupported
-   request, that answer is final and the LLM is not called.
-2. Otherwise (the rules would ask for clarification) and an LLM is configured, the LLM fills the
-   RAW scenario dictionary (schema.py). Its answer is:
-   a. parsed as JSON (invalid -> the rules' question stands),
-   b. grounded in the question: every number, item number, ordering level and product group
-      it returns must be named in the question,
-   c. validated in Python against the saved orders (validate_raw).
-   It is used only if it gives a valid scenario or a "which item?" list; otherwise the rules'
-   clarification question stands (the LLM never turns a question into "unsupported").
+Mode (environment variable RESTOCK_WHATIF_MODE):
+- "llm_first" (default): every question goes to the LLM. Its reading is used when it passes
+  (a) JSON parsing, (b) grounding: every number, item number, ordering level and product group it
+  returns must be named in the question, and (c) validation against the saved orders. The rule
+  parser is a backstop only:
+    - LLM error, invalid JSON, failed grounding or a non-valid reading -> the rules' answer;
+    - the rules find an unsupported topic (price, promotion, forecast change) -> unsupported,
+      even if the LLM produced a scenario;
+    - both readings valid but different -> the LLM reading, with a visible note.
+- "rules_first": the commit-2 behaviour (rules decide; the LLM only when the rules ask).
+With no LLM configured (e.g. a hosted app without a GPU), the rules answer every question.
+
+History: Colab Dec 15, Qwen2.5-1.5B: LLM-first with numbers-only grounding 9/16 (invented a
+policy); rules-first 22/22 with the LLM used 0 times. LLM-first now has full grounding, the
+rules backstop and a stronger default model (3B).
 """
 import json
+import os
 import re
 
 from src.whatif import rules
 from src.whatif.rules import LEVEL_WORDS, words_to_digits
 from src.whatif.llm import LLMError, extract_json
-from src.whatif.schema import Interpretation, slice_summary, validate_raw
+from src.whatif.schema import Interpretation, describe, slice_summary, validate_raw
+
+MODE_ENV = "RESTOCK_WHATIF_MODE"
+MODES = ("llm_first", "rules_first")
 
 SYSTEM_PROMPT = """You convert a supermarket manager's What-If question into JSON. You never calculate orders.
 
@@ -40,7 +48,11 @@ Rules:
 - "zero stock" / "no stock" for everything means target "all", action "set", amount 0.
 - Use family names exactly as listed. Use an item_nbr only if the question contains that number.
 - Never invent numbers. Every number you return must appear in the question (0 only for zero/no stock).
-- If only the policy changes, stock_change is null. If only stock changes, policy_change is null."""
+- If only the policy changes, stock_change is null. If only stock changes, policy_change is null.
+- A policy change applies only to the group the question names; the other group stays null.
+  Use both groups only if the question says all products / everything / both.
+- Use "unsupported" only for prices, promotions, forecast or demand changes and other topics listed above.
+  A question about stock or the ordering basis that misses a detail is "unclear", not "unsupported"."""
 
 EXAMPLES = [
     ("What if I increase my current stock of eggs from 10 to 30 units?",
@@ -60,6 +72,23 @@ EXAMPLES = [
     ("What if milk is 20% cheaper?",
      {"intent": "unsupported", "stock_change": None, "policy_change": None,
       "reason": "Price changes are not supported."}),
+    ("What if demand for bread doubles?",
+     {"intent": "unsupported", "stock_change": None, "policy_change": None,
+      "reason": "Changing the demand forecast is not supported."}),
+    ("What if I had 5 more eggs",
+     {"intent": "whatif", "stock_change": {"action": "add", "amount": 5, "target": "family", "item_nbr": None,
+                                           "family": "EGGS", "stated_current": None},
+      "policy_change": None, "reason": ""}),
+    ("What if item 103665 had 20 units available?",
+     {"intent": "whatif", "stock_change": {"action": "set", "amount": 20, "target": "item", "item_nbr": 103665,
+                                           "family": None, "stated_current": None},
+      "policy_change": None, "reason": ""}),
+    ("switch from expected to high for perishables",
+     {"intent": "whatif", "stock_change": None,
+      "policy_change": {"perishable": "high", "nonperishable": None}, "reason": ""}),
+    ("hello",
+     {"intent": "unclear", "stock_change": None, "policy_change": None,
+      "reason": "Please ask about a stock or ordering-basis change."}),
 ]
 
 
@@ -160,7 +189,27 @@ def interpret_with_rules(question, orders, llm_error=None):
     return result
 
 
-def interpret(question, orders, llm=None):
+def current_mode():
+    mode = os.environ.get(MODE_ENV, "llm_first").strip().lower()
+    return mode if mode in MODES else "llm_first"
+
+
+def read_with_llm(question, orders, llm):
+    """(Interpretation, None) for a grounded and validated LLM reading, or (None, reason)."""
+    try:
+        text = llm.generate(SYSTEM_PROMPT, build_user_prompt(question, orders), json_mode=True)
+        raw = extract_json(text)
+    except LLMError as exc:
+        return None, str(exc)
+    except Exception as exc:            # any backend crash must not stop the simulator
+        return None, f"{type(exc).__name__}: {exc}"
+    problems = grounding_problems(raw, question, orders)
+    if problems:
+        return None, "LLM answer rejected: " + "; ".join(problems)
+    return validate_raw(raw, orders, source="llm"), None
+
+
+def interpret(question, orders, llm=None, mode=None):
     """Return an Interpretation (status ok / clarify / unsupported). Never raises for user input."""
     question = str(question or "").strip()
     if not question:
@@ -169,27 +218,32 @@ def interpret(question, orders, llm=None):
         return Interpretation("clarify", message="Please keep the question under 500 characters.",
                               source="rules")
 
-    # 1. rules first: a valid or an unsupported reading is final
     by_rules = interpret_with_rules(question, orders)
-    if llm is None or by_rules.status in ("ok", "unsupported"):
+    if llm is None:
+        return by_rules
+    mode = mode if mode in MODES else current_mode()
+
+    if mode == "rules_first" and by_rules.status in ("ok", "unsupported"):
         return by_rules
 
-    # 2. the rules would ask a question: try the LLM
-    try:
-        text = llm.generate(SYSTEM_PROMPT, build_user_prompt(question, orders), json_mode=True)
-        raw = extract_json(text)
-    except LLMError as exc:
-        by_rules.llm_error = str(exc)
-        return by_rules
-    except Exception as exc:            # any backend crash must not stop the simulator
-        by_rules.llm_error = f"{type(exc).__name__}: {exc}"
+    by_llm, error = read_with_llm(question, orders, llm)
+    if by_llm is None:
+        by_rules.llm_error = error
         return by_rules
 
-    problems = grounding_problems(raw, question, orders)
-    if problems:
-        by_rules.llm_error = "LLM answer rejected: " + "; ".join(problems)
+    usable = by_llm.status == "ok" or bool(by_llm.choices)
+    if not usable:
+        # the LLM said unclear / unsupported: the rules' answer stands (Run 1: "unsupported"
+        # for valid questions). Both unsupported -> the rules' wording.
+        by_rules.llm_error = f"LLM reading not usable (it answered '{by_llm.status}')"
         return by_rules
-    by_llm = validate_raw(raw, orders, source="llm")
-    if by_llm.status == "ok" or by_llm.choices:
-        return by_llm
-    return by_rules                     # the LLM found no usable scenario: keep the rules' question
+    if by_rules.status == "unsupported":
+        # safety: a price / promotion / forecast question is never simulated
+        by_rules.llm_error = "LLM reading not used: the question asks for something that cannot be simulated"
+        return by_rules
+    if (mode == "llm_first" and by_llm.status == "ok" and by_rules.status == "ok"
+            and by_rules.scenario != by_llm.scenario):
+        by_llm.warnings.append("The built-in rules read this question differently ("
+                               + describe(by_rules.scenario, orders).rstrip(".")
+                               + "). Check that the 'Understood as' line matches what you meant.")
+    return by_llm
