@@ -29,15 +29,78 @@ An LLM text is accepted only if all of these hold; otherwise the template is use
 
 ## Stage 2: LLM rewording on a small sample (Leen)
 
-- Model and license: _to be filled_
-- Runtime (load time, speed, memory, GPU): _to be filled_
-- Rows: demo store _, date _, about 20 rows; template vs LLM counts: _to be filled_
-- Validation pass/fail counts (with the reasons from `validate`): _to be filled_
-- Prompt: _to be filled_
+- Model and license: `Qwen/Qwen2.5-1.5B-Instruct`, Apache 2.0 (model page on Hugging Face).
+- Runtime: Colab, Tesla T4, transformers 5.24.1, float16. First inference (one hand-written sentence): load 69.6 s including the first download, 55 tokens in 2.9 s (18.8 tokens/s), peak GPU memory 3.11 of 15.6 GB. These figures come from a separate single cell run before the notebook; the notebook's own inference cell uses a shorter sentence.
+- Rows: store 11, date 2017-07-31, 20 rows (10 `nonperishable_q90`, 10 `perishable_q50`). Store and date are the lowest store number on the latest date in `orders_v1.parquet`; they were not matched to the T20 demo. Within each group the rows were sampled with `random_state=42`.
+- Result: **3 rewrites accepted by `validate` (LLM), 17 rejected (template kept)**. No rewrite was identical to its template.
+- Run: `notebooks/10_explain_llm_leen.ipynb` (outputs cleared) on branch `nour/t21-explain` at commit 1cee58a; 106 tests passed before the run. Review sheet: `t21_rewrites_v1.csv` in restockai-work/outputs. `orders_v1_explained.parquet` was not changed and contains no LLM text.
+
+### Prompt
+
+System prompt (one row per call; `{tokens}`, `{keep}` and `{never}` are filled from `src/explain.py` for the row's rule):
+
+```text
+You reword a sentence. Reword only: add no facts, reasons, claims or numbers. Copy each of these tokens exactly, with its curly braces, next to the same label: {tokens}. Use these phrases word for word: {keep}. Never write: {never}. At most 40 words. Reply with the reworded text only.
+```
+
+User message: the row's template with placeholders. The model never receives the row's numbers or family name. Generation: `do_sample=True`, temperature 0.7, top_p 0.9, `torch.manual_seed(42)` once before the 20 calls, `max_new_tokens=120`.
+
+### Validation results
+
+| Rule | Accepted by `validate` | Template kept |
+|------|------------------------|---------------|
+| nonperishable_q90 | 2 | 8 |
+| perishable_q50 | 1 | 9 |
+| Total | 3 | 17 |
+
+Reasons among the 17 rejected rewrites (a row can have more than one):
+
+- Missing placeholders: 15 rows (`{family}` in 13; `{q10}`, `{q50}`, `{q90}` in 12).
+- Own digits: 12 rows. In all of them the digits are the labels q10/q50/q90 written without braces, not invented values.
+- Missing required phrases: 11 rows.
+
+### Review, one line per row
+
+`validate` results are final for rejected rows. Manual review by Nour is **pending**; rows rejected by hand so far: not yet counted.
+
+| Row | Rule | Outcome |
+|-----|------|---------|
+| 372473 | nonperishable_q90 | template kept: missing {family}, {q10}, {q50}, {q90}; own digits |
+| 372585 | nonperishable_q90 | passed `validate`; manual review pending |
+| 372550 | nonperishable_q90 | template kept: missing {family}, {q10}, {q50}, {q90}; own digits |
+| 372516 | nonperishable_q90 | passed `validate`; manual review pending |
+| 372501 | nonperishable_q90 | template kept: missing {family}, {q10}, {q50}, {q90}; own digits |
+| 372570 | nonperishable_q90 | template kept: missing {family}, {q10}, {q50}, {q90}; own digits; missing "high estimate" |
+| 372543 | nonperishable_q90 | template kept: missing {family}; missing "demonstration policy" |
+| 372644 | nonperishable_q90 | template kept: missing {family}, {q10}, {q50}, {q90}; own digits |
+| 372588 | nonperishable_q90 | template kept: missing {family} |
+| 372523 | nonperishable_q90 | template kept: missing {family}; missing "high estimate" |
+| 372479 | perishable_q50 | template kept: missing "median approximation" |
+| 372629 | perishable_q50 | template kept: missing {family}, {q10}, {q50}, {q90}; own digits; missing "demonstration policy", "median approximation", "not a calibrated median" |
+| 372544 | perishable_q50 | template kept: missing {family}, {q10}, {q50}, {q90}; own digits; missing "demonstration policy", "middle estimate", "not a calibrated median" |
+| 372450 | perishable_q50 | template kept: missing {family}, {q10}, {q50}, {q90}; own digits; missing "demonstration policy" |
+| 372564 | perishable_q50 | passed `validate`; manual review pending |
+| 372641 | perishable_q50 | template kept: missing {q10}, {q50}, {q90}; own digits; missing "median approximation", "not a calibrated median" |
+| 372490 | perishable_q50 | template kept: missing {q10}, {q50}, {q90}; own digits; missing "not a calibrated median" |
+| 372600 | perishable_q50 | template kept: missing "perishable", "median approximation", "not a calibrated median" |
+| 372503 | perishable_q50 | template kept: missing {family}, {q10}, {q50}, {q90}; own digits; missing "demonstration policy", "not a calibrated median" |
+| 372621 | perishable_q50 | template kept: missing {family}, {q10}, {q50}, {q90}; own digits |
 
 ### Examples (template vs LLM)
 
-_2-3 examples to be filled_
+Shown with placeholders, so no real data is in the repo. The templates are in the table above.
+
+Passed `validate` (row 372516, nonperishable_q90):
+
+> Demonstration policy: {family} is non-perishable, so orders follow the high estimate. Forecast range: low {q10}, middle {q50}, high {q90}. Current stock: {stock_on_hand}. Order recommended at {order_qty}.
+
+Rejected, placeholders lost (row 372550, nonperishable_q90):
+
+> Demonstration policy: Family items are non-perishable and follow a high estimate. Forecast ranges: Low q10, Middle q50, High q90. Current stock level: {stock_on_hand}. Recommended order quantity: {order_qty}.
+
+Rejected, required phrase changed (row 372479, perishable_q50):
+
+> Demonstration policy: {family} is perishable, hence orders follow the middle estimate, an approximate median, not a calibrated median. Forecast ranges: low {q10}, middle {q50}, high {q90}. Current stock: {stock_on_hand}. Recommended order: {order_qty}.
 
 ## Limitations
 
@@ -45,3 +108,6 @@ _2-3 examples to be filled_
 - The policy is a demonstration policy; q50 is a median approximation, not a calibrated median; stock is DEMO zero.
 - The banned-word list cannot catch every unsupported claim an LLM might phrase differently; LLM output is limited to rewording a validated template.
 - No savings, waste or accuracy claims are made.
+- Stage 2 is a small demonstration: 20 rows from one store and date, one model, one prompt, one seed. The 3 of 20 pass count is not a general success rate.
+- The small model often turned placeholders into plain words, so most rows keep the template.
+- `validate` checks that placeholders are present, not that each one sits next to the right label, so manual review is still needed.

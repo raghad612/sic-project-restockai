@@ -2,6 +2,27 @@
 
 Newest first. Each entry: done, decisions, open issues.
 
+## 2026-12-15 — T21 Stage 2: LLM rewording on a small sample (Issue #50)
+
+**Status:** In progress (run done; manual review by Nour pending)
+
+**Done:** Stage 2 (Leen) on branch `nour/t21-explain` at commit 1cee58a, in Colab on a Tesla T4 (106 tests passed). First inference with `Qwen/Qwen2.5-1.5B-Instruct` (Apache 2.0): load 69.6 s including the first download, 18.8 tokens/s, peak GPU memory 3.11 of 15.6 GB. Then 20 rows (store 11, 2017-07-31; 10 perishable, 10 non-perishable) were reworded and checked with `validate`: 3 accepted, 17 kept the template. Review sheet `t21_rewrites_v1.csv` saved in restockai-work/outputs. Details, prompt and per-row results are in `notes/explanations.md`.
+
+**Decisions:**
+- (a) `src/explain.py` and `validate` were not changed to let more rewrites pass.
+- (b) The model receives only the template with placeholders, never the row's numbers or family name.
+- (c) Sampling (temperature 0.7, seed 42), because there are only two templates.
+
+**Open:**
+- Nour's manual review of the rewrites; then fill the outcome column and the hand-rejected count in `notes/explanations.md`.
+- The store and date were not matched to the T20 demo.
+- `orders_v1_explained.parquet` still holds template text only.
+- The run's notebook is `notebooks/10_explain_llm_leen.ipynb` (outputs cleared); the first-inference figures come from a separate single cell that is not in the repo.
+
+**What did not work:** The first inference lost 4 of the 6 placeholders and the phrase "Demonstration policy". A stricter prompt that names each placeholder still gave only 3 of 20 valid rewrites: 15 lost placeholders (usually `{family}`, or q10/q50/q90 written without braces) and 11 lost a required phrase.
+
+**For report section 3.3 Modeling / 3.4:** An open-weight LLM (Qwen2.5-1.5B-Instruct) was tried as an optional rewording step on 20 recommendation explanations, offline in Colab. It received only the template with placeholders, and a rewrite was used only if it passed the same validator as the template. 3 of 20 rewrites passed; the other 17 fell back to the template, mostly because the model dropped placeholders or required wording. The explanations for the full table remain template-based, and Python supplies every fact and number. No savings, waste or accuracy claims are made.
+
 ## 2026-12-14 — T21 LLM-assisted recommendation explanations (Issue #50)
 
 **Status:** In progress (Stage 1 done; Stage 2 by Leen, due Dec 16 12:00)
