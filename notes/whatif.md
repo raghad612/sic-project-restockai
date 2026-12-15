@@ -83,4 +83,4 @@ Rejected: prices, discounts, promotions, demand or forecast changes, weather, ho
 **Change (commit 2):** rules first, LLM only when the rules ask; ordering levels and product groups grounded as well as numbers; number words read ("thirty" → 30, "a dozen" → 12, vague amounts like "a couple dozen" are asked about); "fresh goods" read as perishable; "the lower forecast" read as an ordering level (only "lower the forecast" is a forecast change). Six free-form questions added to the labelled set.
 - Rules alone: 22 of 22.
 - A fake LLM that always answers with an invented policy, an invented stock change, "unsupported" or garbage: 22 of 22, LLM answer used 0 times.
-- Run 2 on Colab (real model): _ of 22 matched; LLM answer used _ times, rejected _ times.
+- Run 2 on Colab (Dec 15, T4, same model): rules 22 of 22; with LLM 22 of 22. LLM consulted only where the rules asked a question; its answer was used 0 times and rejected 2 times (invented stated_current=10, not in the question). Explanation rewording was rejected each time (missing placeholder {selected_after}, banned word "always"); the template was used.
