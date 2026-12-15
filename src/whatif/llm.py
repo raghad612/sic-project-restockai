@@ -24,6 +24,7 @@ repeated question (e.g. re-recording the demo) does not spend free-tier requests
 """
 import json
 import os
+import time
 import urllib.error
 import urllib.request
 
@@ -36,6 +37,12 @@ API_MAX_TOKENS = 1000           # hosted reasoning models need room before the f
 # Groq is behind Cloudflare, which refuses Python's default "Python-urllib" User-Agent with
 # HTTP 403 "error code: 1010" (Colab check, Dec 15). Any named client is accepted.
 USER_AGENT = "restockai-whatif/1.0"
+# Free tiers limit requests/tokens per minute (Colab check, Dec 15: Groq answered the first few
+# questions of a fast 22-question run, then HTTP 429). On 429: wait as the provider asks
+# (Retry-After, at most RETRY_WAIT_MAX s) and retry, at most RETRY_ATTEMPTS times.
+RETRY_ATTEMPTS = 2
+RETRY_WAIT_MAX = 30
+RETRY_WAIT_DEFAULT = 5
 SENT_LOG_LIMIT = 50
 MODEL_ENV = "RESTOCK_WHATIF_MODEL"
 FOUR_BIT_ENV = "RESTOCK_WHATIF_4BIT"
@@ -47,6 +54,15 @@ MAX_NEW_TOKENS = 300
 
 class LLMError(Exception):
     """The LLM could not be reached or returned something unusable."""
+
+
+def retry_wait(header):
+    """Seconds to wait after HTTP 429: the provider's Retry-After, else a default, at most RETRY_WAIT_MAX."""
+    try:
+        seconds = float(header)
+    except (TypeError, ValueError):
+        seconds = RETRY_WAIT_DEFAULT
+    return max(0.0, min(seconds, RETRY_WAIT_MAX))
 
 
 def record(backend, system, user):
@@ -80,24 +96,29 @@ class OpenAICompatibleLLM:
                 "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
         if json_mode:
             body["response_format"] = {"type": "json_object"}
-        request = urllib.request.Request(
-            f"{self.base_url}/chat/completions", data=json.dumps(body).encode("utf-8"),
-            headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.api_key}",
-                     "User-Agent": USER_AGENT})
-        self.requests_made += 1
-        try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                data = json.loads(response.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            reason = {401: "invalid API key", 403: "access refused", 404: "model or address not found",
-                      429: "free-tier rate limit reached"}.get(exc.code, "request refused")
-            try:                      # the provider's short error text, never the key
-                detail = exc.read(200).decode("utf-8", "replace").strip().replace(self.api_key, "***")
-            except Exception:
-                detail = ""
-            raise LLMError(f"{self.name}: {reason} (HTTP {exc.code})" + (f": {detail}" if detail else "")) from exc
-        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
-            raise LLMError(f"{self.name}: request failed ({exc})") from exc
+        payload = json.dumps(body).encode("utf-8")
+        headers = {"Content-Type": "application/json", "Authorization": f"Bearer {self.api_key}",
+                   "User-Agent": USER_AGENT}
+        for attempt in range(RETRY_ATTEMPTS + 1):
+            request = urllib.request.Request(f"{self.base_url}/chat/completions", data=payload, headers=headers)
+            self.requests_made += 1
+            try:
+                with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                    data = json.loads(response.read().decode("utf-8"))
+                break
+            except urllib.error.HTTPError as exc:
+                if exc.code == 429 and attempt < RETRY_ATTEMPTS:
+                    time.sleep(retry_wait(exc.headers.get("Retry-After")))
+                    continue
+                reason = {401: "invalid API key", 403: "access refused", 404: "model or address not found",
+                          429: "free-tier rate limit reached"}.get(exc.code, "request refused")
+                try:                      # the provider's short error text, never the key
+                    detail = exc.read(200).decode("utf-8", "replace").strip().replace(self.api_key, "***")
+                except Exception:
+                    detail = ""
+                raise LLMError(f"{self.name}: {reason} (HTTP {exc.code})" + (f": {detail}" if detail else "")) from exc
+            except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+                raise LLMError(f"{self.name}: request failed ({exc})") from exc
         try:
             text = data["choices"][0]["message"]["content"]
         except (KeyError, IndexError, TypeError) as exc:

@@ -632,8 +632,10 @@ def test_api_backend_reads_question_and_caches(orders):
 
 
 @pytest.mark.parametrize("status", [401, 429, 500])
-def test_api_errors_fall_back_to_rules(orders, status):
+def test_api_errors_fall_back_to_rules(orders, status, monkeypatch):
+    from src.whatif import llm as llm_mod
     from src.whatif.llm import OpenAICompatibleLLM
+    monkeypatch.setattr(llm_mod.time, "sleep", lambda s: None)        # 429 retries without waiting
     url, calls, stop = start_stub_server(lambda body: (status, {"error": "no"}))
     try:
         a = ask("What if I had 12 eggs in stock?", orders, OpenAICompatibleLLM(url, "k", "m", name="stub"))
@@ -676,3 +678,31 @@ def test_only_question_and_names_are_sent(orders):
         for value in orders[column]:
             assert f"{value:.1f}" not in numbers_sent and f"{value:.2f}" not in numbers_sent
     assert "{order_after}" in sent and "{q50}" in sent              # placeholders, not values
+
+
+def test_api_retries_after_429_then_succeeds(orders, monkeypatch):
+    # Colab Dec 15: Groq's per-minute limit returned 429 during a fast run
+    from src.whatif import llm as llm_mod
+    from src.whatif.llm import OpenAICompatibleLLM
+    waits = []
+    monkeypatch.setattr(llm_mod.time, "sleep", lambda s: waits.append(s))
+    state = {"n": 0}
+
+    def handler(body):
+        state["n"] += 1
+        if state["n"] == 1:
+            return 429, {"error": "rate limit"}
+        return 200, chat_reply(json.dumps(stock_raw("set", 12, "family", family="EGGS")))
+    url, calls, stop = start_stub_server(handler)
+    try:
+        llm = OpenAICompatibleLLM(url, "k", "m", name="stub")
+        assert json.loads(llm.generate("s", "Q: x", json_mode=True))["intent"] == "whatif"
+        assert len(calls) == 2 and waits == [llm_mod.RETRY_WAIT_DEFAULT]
+    finally:
+        stop()
+
+
+def test_retry_wait_uses_retry_after_with_a_cap():
+    from src.whatif.llm import RETRY_WAIT_DEFAULT, RETRY_WAIT_MAX, retry_wait
+    assert retry_wait("2") == 2 and retry_wait("999") == RETRY_WAIT_MAX
+    assert retry_wait(None) == RETRY_WAIT_DEFAULT and retry_wait("soon") == RETRY_WAIT_DEFAULT

@@ -53,10 +53,14 @@ def sample_slice():
     return orders[(orders["date"] == first) & (orders["store_nbr"] == 11)].reset_index(drop=True)
 
 
-def run_check(llm=None, orders=None):
+def run_check(llm=None, orders=None, pause=0.0):
+    """pause: seconds to wait between questions, to stay under a hosted API's per-minute limit."""
+    import time
     orders = sample_slice() if orders is None else orders
     rows = []
-    for question, want_status, want_text in CASES:
+    for number, (question, want_status, want_text) in enumerate(CASES):
+        if pause and number:
+            time.sleep(pause)
         answer = ask(question, orders, llm)
         source = answer.interpretation.source if answer.interpretation else "-"
         matched = answer.status == want_status and (want_text is None or answer.understood == want_text)
