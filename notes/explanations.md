@@ -61,14 +61,14 @@ Reasons among the 17 rejected rewrites (a row can have more than one):
 
 ### Review, one line per row
 
-`validate` results are final for rejected rows. Manual review by Nour is **pending**; rows rejected by hand so far: not yet counted.
+`validate` results are final for rejected rows. Manual review by Nour (Dec 15) of the 3 rows that passed `validate`: 2 accepted, **1 rejected by hand** (row 372585). Final: **2 of 20 LLM rewrites used**, 18 keep the template. Decisions and reasons are in the `review` and `reason` columns of `t21_rewrites_v1.csv`.
 
 | Row | Rule | Outcome |
 |-----|------|---------|
 | 372473 | nonperishable_q90 | template kept: missing {family}, {q10}, {q50}, {q90}; own digits |
-| 372585 | nonperishable_q90 | passed `validate`; manual review pending |
+| 372585 | nonperishable_q90 | rejected by hand: adds "units" (not an allowed fact; wrong for kg families) and "Currently, there are" presents DEMO zero stock as real; template kept |
 | 372550 | nonperishable_q90 | template kept: missing {family}, {q10}, {q50}, {q90}; own digits |
-| 372516 | nonperishable_q90 | passed `validate`; manual review pending |
+| 372516 | nonperishable_q90 | LLM rewrite used: passed `validate` and manual review |
 | 372501 | nonperishable_q90 | template kept: missing {family}, {q10}, {q50}, {q90}; own digits |
 | 372570 | nonperishable_q90 | template kept: missing {family}, {q10}, {q50}, {q90}; own digits; missing "high estimate" |
 | 372543 | nonperishable_q90 | template kept: missing {family}; missing "demonstration policy" |
@@ -79,7 +79,7 @@ Reasons among the 17 rejected rewrites (a row can have more than one):
 | 372629 | perishable_q50 | template kept: missing {family}, {q10}, {q50}, {q90}; own digits; missing "demonstration policy", "median approximation", "not a calibrated median" |
 | 372544 | perishable_q50 | template kept: missing {family}, {q10}, {q50}, {q90}; own digits; missing "demonstration policy", "middle estimate", "not a calibrated median" |
 | 372450 | perishable_q50 | template kept: missing {family}, {q10}, {q50}, {q90}; own digits; missing "demonstration policy" |
-| 372564 | perishable_q50 | passed `validate`; manual review pending |
+| 372564 | perishable_q50 | LLM rewrite used: passed `validate` and manual review |
 | 372641 | perishable_q50 | template kept: missing {q10}, {q50}, {q90}; own digits; missing "median approximation", "not a calibrated median" |
 | 372490 | perishable_q50 | template kept: missing {q10}, {q50}, {q90}; own digits; missing "not a calibrated median" |
 | 372600 | perishable_q50 | template kept: missing "perishable", "median approximation", "not a calibrated median" |
@@ -108,6 +108,6 @@ Rejected, required phrase changed (row 372479, perishable_q50):
 - The policy is a demonstration policy; q50 is a median approximation, not a calibrated median; stock is DEMO zero.
 - The banned-word list cannot catch every unsupported claim an LLM might phrase differently; LLM output is limited to rewording a validated template.
 - No savings, waste or accuracy claims are made.
-- Stage 2 is a small demonstration: 20 rows from one store and date, one model, one prompt, one seed. The 3 of 20 pass count is not a general success rate.
+- Stage 2 is a small demonstration: 20 rows from one store and date, one model, one prompt, one seed. The 3 of 20 `validate` passes (2 of 20 after manual review) are not a general success rate.
 - The small model often turned placeholders into plain words, so most rows keep the template.
 - `validate` checks that placeholders are present, not that each one sits next to the right label, so manual review is still needed.
