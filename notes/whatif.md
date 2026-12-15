@@ -84,3 +84,7 @@ Rejected: prices, discounts, promotions, demand or forecast changes, weather, ho
 - Rules alone: 22 of 22.
 - A fake LLM that always answers with an invented policy, an invented stock change, "unsupported" or garbage: 22 of 22, LLM answer used 0 times.
 - Run 2 on Colab (Dec 15, T4, same model): rules 22 of 22; with LLM 22 of 22. LLM consulted only where the rules asked a question; its answer was used 0 times and rejected 2 times (invented stated_current=10, not in the question). Explanation rewording was rejected each time (missing placeholder {selected_after}, banned word "always"); the template was used.
+
+**Run 3: real T19 output (Colab, Dec 15, rules only, read-only).** `orders_v1.parquet`: 374,738 rows, 12 stores, 148 dates.
+- All 1,776 store/date slices reproduce the saved `order_qty` exactly through the simulator (failed: 0, 74 s).
+- Store 11, 2017-07-31 (201 products, 14 groups): "eggs from 10 to 30" asks which of the 3 EGGS items (208384, 557256, 1167614); "item 208384 had 30 units" → order drops to 0 (expected 3.9); high estimate for perishables changes 74 products (count 596 → 1,189 units, kg 1,507.5 → 2,434.2); expected estimate for non-perishables changes 127 products (count 7,250 → 3,802 units); "milk 20% cheaper" → unsupported.
