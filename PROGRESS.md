@@ -2,6 +2,37 @@
 
 Newest first. Each entry: done, decisions, open issues.
 
+## 2026-12-15 — T20 application (Issue #45)
+
+**Status:** Done locally. Public deployment not done (data restriction).
+
+**Done:** Streamlit app on branch `zahraa/t20-app` (owners: Fatima and Zahraa). Stage A: application shell, start page and Recommended orders page; STUB table generated in code (seed 42, about 200 rows, 12-column T19 schema, labelled STUB; no data file committed). Stage B: What-if planner that builds a per-row stock table and calls the existing `recommend_orders` from `src/decision.py`. Stage C: the app ran locally on the real `orders_v1.parquet` (kept outside Git); a screen recording of the local run is saved in Drive and logged in DATA.md. Design: premium dashboard theme, pagination on both tables, browse button for the data file. `python -m pytest tests/test_app.py -q`: all pass, including the five acceptance checks. Notes: `notes/app.md`, `notes/redesign/README.md`.
+
+**Decisions:**
+- (a) Framework: Streamlit (Playbook default). It runs the existing Python and T19 code directly, with tables, inputs, upload and caching and no separate frontend; no strong reason to change was found.
+- (b) One loading function (`logic.load_orders`) filters by date and store before display; results cached and keyed on the file path and modification time.
+- (c) What-If changes only stock (per item, default 0) and the policy (q10/q50/q90 for perishable and for non-perishable). Forecasts go unchanged to `recommend_orders`; no decision logic is copied. A T19 ValueError is shown as a message.
+- (d) q10, q50 and q90 are display-formatted only and never changed.
+- (e) DEMO notice at the top of every page: demonstration policy, q50 median approximation (not calibrated), no savings or waste claims. Stock labelled assumed when `stock_source == demo_zero`.
+- (f) The explanation column is optional; the app works without it.
+- (g) Promotion scenarios out of scope (Issue #45).
+- (h) Start page replaces setting environment variables in the terminal: browse to the saved table or choose the STUB. A browsed file is copied to the computer's temporary folder, never into the repository.
+- (i) Pagination is display only (25 rows per page by default); What-If edits are keyed by item ID and survive page changes.
+- (j) No public deployment: Raghad's Kaggle check does not allow uploading the real table to a host. Local run plus screen recording is the demo.
+- (k) Work done on `zahraa/t20-app` instead of `fatima/t20-app`.
+- (l) Theme colours changed from the brief's purple to navy and emerald: pending team approval. The official purple logo files are unchanged; navy copies are used in the app.
+
+**Open:**
+- Public deployment blocked by the data restriction; the recording is the backup demo.
+- The five-point framework proposal was posted after the Dec 12 deadline, because the approach kept changing during the work as we tested what fit best.
+- The optional Ask What-If page (PR #52, Nour) is not part of this PR; its hookup can be added after both are merged.
+- What-If scenarios live in the browser session only. The app is desktop-first.
+
+**For report section 3.4 User Interface:** A Streamlit demonstration app. A start page lets the user choose the saved forecast table (or a clearly labelled STUB sample). "Recommended orders" shows, for a chosen store and order date, each item's demand range (Low/Expected/High = q10/q50/q90), the ordering basis and the suggested order, with summary tiles, search, filters and pagination. "What-if planner" lets the user enter stock per item and change the ordering basis for perishable and non-perishable items, then shows the order recomputed by the T19 `recommend_orders` function next to the original. The app reads precomputed outputs only: no model is trained or loaded, and forecasts are never changed. It uses a demonstration policy and assumed zero stock by default, and makes no savings or waste claims.
+
+**What did not work:**
+- No blocking problems.
+
 ## 2026-12-12
 
 **Done:** T18 MLP tuning (Issue #41), branch `raghad/t18-mlp-tuning`. Owners: Raghad (lead; `src/dl_tune.py`, decision rule, reviews) and Ali (code inspection, optional `seed` and `max_epochs` arguments, configs D-G and v2 paths, `src/dl_log.py`, `TimeLimit` flag, smoke test, tuning runs, `src/dl_final.py`). Validation-only tuning of five configurations (C_ref, D, E, F, G) with seed 42 in one T4 session, then D with seeds 43 and 44. All attempts completed on their first attempt (no failed or stopped attempts, no reruns). Smoke test (task 7, scratch log, 1 epoch, seeds 42 and 43) passed the gate (task 8). Path A (winner D): one-time run of `dl_final.refit_and_test_once()` (commit 131a03b): validation-prediction run D_valpred_attempt1, then refit D_refit_attempt1 (D, seed 42, exactly 9 epochs), test predicted and scored once. Files in restockai-work/outputs: `dl_predictions_v2.parquet` (374,738 rows), `dl_metrics_v2.csv` (31 rows), `dl_model_v2.keras`, `dl_history_v2.png`, `dl_run_log_v2.csv` (8 rows), `dl_finalization_log_v2.csv` (1 row); six rows added to DATA.md. v1 files unchanged. Re-scored with `src/evaluate.py` from the saved predictions: same 31 rows and order as the metrics file, largest difference 3.6e-15 in MAE and 7.1e-15 in WAPE. Documented in `notes/results-dl.md` section 12. Count-family WAPE of MLP v2 (D): validation 41.1178% (from D_valpred_attempt1), test 43.1126%; MAE validation 10.0735, test 10.5447. Training minutes: 10.07 of the 60-minute tuning budget (tuning attempts and the validation-prediction run); the refit took 0.83 minutes and is not in the budget.

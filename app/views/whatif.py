@@ -66,7 +66,7 @@ def _strategy(scope, sc, group, title, hint):
 
 
 def _controls(scope, sc):
-    with st.container(border=True):
+    with st.container(border=True, key="rs_card_scenario"):   # styled as a card (theme.css)
         col_perishable, col_other, col_reset = st.columns([2.2, 2.2, 1.2], vertical_alignment="top")
         with col_perishable:
             _strategy(scope, sc, "perishable", "Perishable products",
@@ -172,7 +172,7 @@ def _stock_editor(view, scope, sc, baseline):
     config = _column_config()
     st.data_editor(ui.tint_column(grid, "new_order"), key=key, hide_index=True, column_config=config,
                    column_order=list(config), disabled=[c for c in config if c != "stock_on_hand"],
-                   row_height=36, height=min(520, 38 * (len(grid) + 1) + 4), num_rows="fixed",
+                   row_height=36, height=min(1000, 38 * (len(grid) + 1) + 4), num_rows="fixed",
                    on_change=_on_edit, args=(scope, key, ids, baseline))
 
 
@@ -218,6 +218,8 @@ def render(ctx: PageContext) -> None:
                        "No products changed yet. Edit a stock value or an ordering strategy, or turn off 'Show changed items only'."
                        if only_changed else "No products match your search.")
         return
-    _stock_editor(view, scope, sc, baseline)
+    rows, page_info = ui.page_slice(view, "whatif_pg", hash((scope, tuple(int(i) for i in view["item_nbr"]))))
+    _stock_editor(rows, scope, sc, baseline)      # edits are keyed by item ID, so they stay when the page changes
+    ui.pager("whatif_pg", page_info)
     if (orders["stock_source"] == "demo_zero").all():
         st.html('<div class="rs-fine">Starting stock is 0 for every product because stock is not measured yet.</div>')

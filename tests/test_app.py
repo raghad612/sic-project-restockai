@@ -286,19 +286,20 @@ def test_config_toml_matches_design_tokens():
     tomllib = pytest.importorskip("tomllib")
     cfg = tomllib.loads((Path(APP_FILE).parent.parent / ".streamlit" / "config.toml").read_text(encoding="utf8"))["theme"]
     T = theme.TOKENS
-    assert cfg["primaryColor"] == T["purple"] and cfg["textColor"] == T["text"]
+    assert cfg["primaryColor"] == T["brand"] and cfg["textColor"] == T["text"]
     assert cfg["backgroundColor"] == T["surface"] and cfg["secondaryBackgroundColor"] == T["muted"]
-    assert cfg["borderColor"] == T["border"] and cfg["linkColor"] == T["purple"]
+    assert cfg["borderColor"] == T["border"] and cfg["linkColor"] == T["brand"]
     assert (cfg["redColor"], cfg["greenColor"], cfg["orangeColor"], cfg["blueColor"]) == (
         T["danger"][0], T["success"][0], T["warning"][0], T["info"][0])
 
 
 def test_stylesheet_has_tokens_status_colours_and_no_unfilled_marker():
     css = theme.stylesheet()
-    assert "/*STATUS*/" not in css and "--rs-purple:#6B2191" in css and ".rs-danger{" in css
+    assert "/*STATUS*/" not in css and "--rs-brand:#0B1F3A" in css and ".rs-danger{" in css
 
 
 def _run_app(monkeypatch, path):
+    monkeypatch.setenv("RESTOCK_SKIP_SETUP", "1")    # these checks test the pages, not the start page
     if path is None:
         monkeypatch.delenv("RESTOCK_ORDERS_PATH", raising=False)
     else:
@@ -309,7 +310,7 @@ def _run_app(monkeypatch, path):
 def test_app_renders_sample_data_without_errors(monkeypatch):
     at = _run_app(monkeypatch, None)
     assert not at.exception
-    assert any("Sample data" in h.value for h in at.get("html"))
+    assert any("STUB sample data" in h.value for h in at.get("html"))
 
 
 def test_app_shows_a_message_for_a_missing_file(monkeypatch, tmp_path):
@@ -342,3 +343,124 @@ def test_app_does_not_warn_about_widget_defaults(monkeypatch, caplog):
         at = _run_app(monkeypatch, None)
     assert not at.exception
     assert not [r for r in caplog.records if "default value but also had its value set" in r.getMessage()]
+
+
+# ---------- start page (setup) ----------
+
+def _start(monkeypatch, path=None):
+    monkeypatch.delenv("RESTOCK_SKIP_SETUP", raising=False)
+    monkeypatch.delenv("RESTOCK_WHATIF_PAGE", raising=False)
+    if path is None:
+        monkeypatch.delenv("RESTOCK_ORDERS_PATH", raising=False)
+    else:
+        monkeypatch.setenv("RESTOCK_ORDERS_PATH", str(path))
+    return AppTest.from_file(APP_FILE, default_timeout=60).run()
+
+
+def test_start_page_is_shown_first(monkeypatch):
+    at = _start(monkeypatch)
+    assert not at.exception
+    assert any("rs-hero" in h.value for h in at.get("html"))
+    assert "store" not in [w.key for w in at.selectbox]      # the app pages are not open yet
+
+
+def test_start_page_opens_sample_data(monkeypatch):
+    at = _start(monkeypatch)
+    at.radio(key="setup_data").set_value("STUB sample data (artificial)").run()
+    at.button[0].click().run()
+    assert not at.exception
+    assert any("STUB sample data" in h.value for h in at.get("html"))
+    assert len(at.selectbox(key="store").options) == 4
+
+
+def test_start_page_strips_quotes_and_opens_saved_table(monkeypatch, tmp_path, stub):
+    p = tmp_path / "orders.parquet"
+    stub.to_parquet(p, index=False)
+    at = _start(monkeypatch)
+    at.radio(key="setup_data").set_value("Saved forecast table").run()
+    at.text_input(key="setup_path").input(f'"{p}"').run()
+    at.button[0].click().run()
+    assert not at.exception
+    assert at.session_state["config"]["path"] == str(p)
+    assert len(at.selectbox(key="store").options) == 4
+
+
+def test_start_page_rejects_a_missing_file(monkeypatch, tmp_path):
+    at = _start(monkeypatch)
+    at.radio(key="setup_data").set_value("Saved forecast table").run()
+    at.text_input(key="setup_path").input(str(tmp_path / "missing.parquet")).run()
+    at.button[0].click().run()
+    assert not at.exception
+    assert "config" not in at.session_state
+    assert any("No file was found" in h.value for h in at.get("html"))
+
+
+def test_start_page_uses_the_environment_path_as_default(monkeypatch, tmp_path, stub):
+    p = tmp_path / "orders.parquet"
+    stub.to_parquet(p, index=False)
+    at = _start(monkeypatch, p)
+    assert at.text_input(key="setup_path").value == str(p)
+
+
+# ---------- table pagination (display only) ----------
+
+def test_page_slice_pages_rows_and_resets_when_filters_change(monkeypatch):
+    from types import SimpleNamespace
+    from app import ui
+    fake = SimpleNamespace(session_state={})
+    monkeypatch.setattr(ui, "st", fake)
+    frame = pd.DataFrame({"item_nbr": range(60)})
+    rows, info = ui.page_slice(frame, "t", "sig1")
+    assert list(rows["item_nbr"]) == list(range(25)) and info["pages"] == 3 and info["page"] == 1
+    fake.session_state["t_page"] = 3
+    rows, info = ui.page_slice(frame, "t", "sig1")
+    assert list(rows["item_nbr"]) == list(range(50, 60))
+    fake.session_state["t_page"] = 9                      # out of range is clamped to the last page
+    assert ui.page_slice(frame, "t", "sig1")[1]["page"] == 3
+    rows, info = ui.page_slice(frame, "t", "sig2")        # new filters: back to page 1
+    assert info["page"] == 1 and list(rows["item_nbr"]) == list(range(25))
+    fake.session_state["t_size"] = 10
+    assert ui.page_slice(frame, "t", "sig2")[1]["pages"] == 6
+    pd.testing.assert_frame_equal(frame, pd.DataFrame({"item_nbr": range(60)}))   # source never changed
+
+
+def test_orders_table_pages_through_all_rows(monkeypatch, tmp_path):
+    big = logic.make_stub(n_stores=1, n_items=60, n_days=1)
+    p = tmp_path / "big.parquet"
+    big.to_parquet(p, index=False)
+    at = _run_app(monkeypatch, p)
+    assert not at.exception
+    assert len(at.dataframe[0].value) == 25
+    first = set(at.dataframe[0].value["item"])
+    at.button(key="orders_pg_next").click().run()
+    assert not at.exception
+    second = set(at.dataframe[0].value["item"])
+    assert len(second) == 25 and not first & second
+    at.button(key="orders_pg_next").click().run()
+    assert len(at.dataframe[0].value) == 10                 # 60 rows: 25 + 25 + 10
+    assert at.button(key="orders_pg_next").disabled
+
+
+def test_browsed_file_is_saved_outside_the_repo_and_usable(stub, tmp_path, monkeypatch):
+    import io
+    import tempfile
+    from types import SimpleNamespace
+    from app.views import setup
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
+    buf = io.BytesIO()
+    stub.to_parquet(buf, index=False)
+    up = SimpleNamespace(name="orders v1 (copy).parquet", getvalue=buf.getvalue)
+    path = setup.save_upload(up)
+    assert path.startswith(str(tmp_path)) and path.endswith(".parquet") and " " not in os.path.basename(path)
+    assert setup.save_upload(up) == path                       # same file, same path
+    assert setup.check_table(path) is None
+    pd.testing.assert_frame_equal(pd.read_parquet(path), stub)
+
+
+
+def test_demo_assumptions_and_stub_label_are_visible_on_the_page(monkeypatch):
+    at = _run_app(monkeypatch, None)
+    text = " ".join(h.value for h in at.get("html"))
+    assert "Demo mode" in text and "demonstration ordering policy" in text
+    assert "median approximation, not a calibrated median" in text and "No savings or waste" in text
+    assert "STUB" in text

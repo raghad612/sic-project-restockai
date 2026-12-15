@@ -111,8 +111,10 @@ def render(ctx: PageContext) -> None:
         ui.empty_state("No products match these filters", "Remove a filter or search for a different item.")
         return
 
-    styled = ui.tint_column(present.orders_table(shown), "order", bold=True)
-    sig = hash((ctx.store, str(ctx.date), quick, search, tuple(chosen), kind, sort))
+    filters_sig = hash((ctx.store, str(ctx.date), quick, search, tuple(chosen), kind, sort))
+    rows, page_info = ui.page_slice(shown, "orders_pg", filters_sig)     # display only: one page of rows
+    styled = ui.tint_column(present.orders_table(rows), "order", bold=True)
+    sig = hash((filters_sig, page_info["page"], page_info["size"]))
     stock_label = "Stock (assumed)" if assumed else "Stock on hand"
     config = {
         "item": st.column_config.TextColumn("Item ID", pinned=True, width="small"),
@@ -130,20 +132,21 @@ def render(ctx: PageContext) -> None:
     }
     table_kwargs = dict(hide_index=True, column_config=config, column_order=list(config), key=f"orders_table_{sig}",
                         on_select="rerun", selection_mode="single-row", row_height=36,
-                        height=min(600, 38 * (len(shown) + 1) + 4),
+                        height=min(1000, 38 * (len(rows) + 1) + 4),
                         alt="Recommended orders by product. Select a row for details.")
     left, right = None, None
     selected = None
     state = st.session_state.get(f"orders_table_{sig}")
     if state and state.get("selection", {}).get("rows"):
         selected = state["selection"]["rows"][0]
-    if selected is not None and selected < len(shown):
+    if selected is not None and selected < len(rows):
         left, right = st.columns([2.5, 1], gap="medium")
         with left:
             # the range is shown in the panel, so these two columns make room for the rest
             table_kwargs["column_order"] = [c for c in config if c not in ("q10", "q90")]
             st.dataframe(styled, **table_kwargs)
         with right:
-            _detail(shown.iloc[selected], logic.has_explanation(shown))
+            _detail(rows.iloc[selected], logic.has_explanation(shown))
     else:
         st.dataframe(styled, **table_kwargs)
+    ui.pager("orders_pg", page_info)

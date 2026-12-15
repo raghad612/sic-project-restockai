@@ -4,6 +4,7 @@ All text passed in is escaped. Colour classes come from app/theme.py. Icons are 
 (24px grid, 2px stroke) so no external asset or font is loaded.
 """
 import html
+import math
 from urllib.parse import quote
 
 import streamlit as st
@@ -18,6 +19,10 @@ _ICONS = {
     "database": '<ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>',
     "check": '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
     "error": '<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6M15 9l-6 6"/>',
+    # Lucide-style outline icons (same 24px grid, 2px stroke) for the start page
+    "package": '<path d="m7.5 4.3 9 5.2M21 8a2 2 0 0 0-1-1.7l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.7l7 4a2 2 0 0 0 2 0l7-4a2 2 0 0 0 1-1.7Z"/><path d="M3.3 7 12 12l8.7-5M12 22V12"/>',
+    "sliders": '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M2 14h4M10 8h4M18 16h4"/>',
+    "message": '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
 }
 
 
@@ -89,7 +94,55 @@ def range_bar(low, expected, high, unit_label):
 
 def tint_column(frame, column, bold=False):
     """Styler that gives one table column the brand tint (used for the order quantity columns)."""
-    style = {"background-color": theme.color("purple_subtle"), "color": theme.color("purple")}
+    style = {"background-color": theme.color("brand_subtle"), "color": theme.color("brand")}
     if bold:
         style["font-weight"] = "600"
     return frame.style.set_properties(subset=[column], **style)
+
+
+# ---------- pagination (display only: it chooses which rows are drawn, never changes them) ----------
+PAGE_SIZES = [10, 25, 50, 100]
+DEFAULT_PAGE_SIZE = 25
+
+
+def _set_page(key, page):
+    st.session_state[f"{key}_page"] = page
+
+
+def _set_size(key):
+    st.session_state[f"{key}_size"] = st.session_state[f"{key}_size_w"]
+    st.session_state[f"{key}_page"] = 1
+
+
+def page_slice(frame, key, signature):
+    """Return (rows of the current page, info) for a table. The page goes back to 1 whenever `signature`
+    (store, date, filters, sort...) changes, and is kept inside the valid range."""
+    size = st.session_state.get(f"{key}_size", DEFAULT_PAGE_SIZE)
+    if st.session_state.get(f"{key}_sig") != signature:
+        st.session_state[f"{key}_sig"] = signature
+        st.session_state[f"{key}_page"] = 1
+    pages = max(1, math.ceil(len(frame) / size))
+    page = min(max(1, st.session_state.get(f"{key}_page", 1)), pages)
+    st.session_state[f"{key}_page"] = page
+    start = (page - 1) * size
+    return frame.iloc[start:start + size], {"page": page, "pages": pages, "start": start, "size": size, "total": len(frame)}
+
+
+def pager(key, info):
+    """Draw the controls under a table: rows shown, rows per page, previous / next and the page number.
+    Nothing is drawn when every row already fits on the smallest page."""
+    total, page, pages, start, size = info["total"], info["page"], info["pages"], info["start"], info["size"]
+    if total <= PAGE_SIZES[0]:
+        return
+    end = min(start + size, total)
+    box = st.container(key=f"rs_pager_{key}")
+    col_info, col_size, col_prev, col_page, col_next = box.columns([4, 1.3, .9, 1.1, .9], vertical_alignment="center")
+    col_info.html(f'<div class="rs-sub" role="status">Rows <b>{start + 1:,}&ndash;{end:,}</b> of {total:,}</div>')
+    st.session_state[f"{key}_size_w"] = size
+    col_size.selectbox("Rows per page", PAGE_SIZES, key=f"{key}_size_w", on_change=_set_size, args=(key,),
+                       label_visibility="collapsed", format_func=lambda n: f"{n} per page")
+    col_prev.button("Previous", key=f"{key}_prev", icon=":material/chevron_left:", width="stretch",
+                    disabled=page <= 1, on_click=_set_page, args=(key, page - 1))
+    col_page.html(f'<div class="rs-pageno">Page <b>{page}</b> of {pages}</div>')
+    col_next.button("Next", key=f"{key}_next", icon=":material/chevron_right:", width="stretch",
+                    disabled=page >= pages, on_click=_set_page, args=(key, page + 1))
