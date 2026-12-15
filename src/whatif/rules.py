@@ -14,7 +14,7 @@ UNSUPPORTED_PATTERNS = [
     (r"\b(demand|sales|forecast\w*)\b(?!\s+estimate)(?:\s+\w+){0,3}?\s+(double\w*|tripl\w*|increas\w*|decreas\w*|drop\w*|go(es)?\s+up|go(es)?\s+down|"
      r"ris\w*|fall\w*|grow\w*|change\w*|spike\w*)",
      "Changing the demand forecast is not supported: forecasts stay fixed."),
-    (r"\b(double|triple|increase|raise|decrease|reduce|lower|change)\s+(the\s+)?(demand|forecast\w*|q10|q50|q90)\b",
+    (r"\b(double|triple|increase|raise|decrease|reduce|change|lower\s+the)\s+(the\s+)?(demand|forecast\w*|q10|q50|q90)\b",
      "Changing the demand forecast is not supported: forecasts stay fixed."),
     (r"\b(retrain\w*|new model|weather|holiday\w*|competitor\w*)\b",
      "Only stock and ordering-basis changes can be simulated."),
@@ -47,6 +47,25 @@ LEVEL_WORDS = {
 POLICY_WORDS = r"\b(policy|policies|strategy|strategies|basis|estimate|rule|rules)\b"
 
 NUMBER = r"(\d+(?:\.\d+)?)"
+
+ONES = {"zero": 0, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
+        "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15,
+        "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19}
+TENS = {"twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80,
+        "ninety": 90}
+
+
+def words_to_digits(text):
+    """'thirty eggs' -> '30 eggs', 'twenty-five' -> '25', 'a hundred' -> '100'. Lower-case text only.
+    'zero' stays a word (the zero-stock phrases look for it); 'one' is not converted ("which one")."""
+    def tens_ones(match):
+        return str(TENS[match.group(1)] + ONES.get(match.group(2) or "", 0))
+    ones = "|".join(k for k in ONES if k != "zero")
+    text = re.sub(r"\b(" + "|".join(TENS) + r")(?:[\s-](" + ones + r"))?\b", tens_ones, text)
+    text = re.sub(r"\b(?:a|one)\s+hundred\b", "100", text)
+    text = re.sub(r"(?<!couple )(?<!few )\ba\s+dozen\b", "12", text)   # "a couple dozen" stays vague
+    text = re.sub(r"\b(" + ones + r")\b", lambda m: str(ONES[m.group(1)]), text)
+    return text
 
 
 def words(text):
@@ -124,7 +143,7 @@ def parse_policy(text):
 
     non = re.search(r"\b(non[\s-]?perishables?|other products|everything else|dry goods|shelf[\s-]stable)\b", text)
     text_without_non = re.sub(r"\bnon[\s-]?perishables?\b", " ", text)
-    per = re.search(r"\bperishables?\b", text_without_non)
+    per = re.search(r"\b(perishables?|fresh goods|fresh products|fresh food|fresh items|fresh)\b", text_without_non)
     if per and not non:
         return {"perishable": level, "nonperishable": None}
     if non and not per:
@@ -175,7 +194,7 @@ def parse_stock(text, orders):
 
 def parse(question, orders):
     """Question -> (RAW dict, notes). notes are plain-English remarks to show as warnings."""
-    text = " " + str(question).lower().strip() + " "
+    text = " " + words_to_digits(str(question).lower().strip()) + " "
     text = text.replace("non perishable", "non-perishable")
     notes = []
 

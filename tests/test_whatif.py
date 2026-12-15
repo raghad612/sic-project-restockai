@@ -112,16 +112,6 @@ def test_simulated_orders_equal_recommend_orders(orders):
     pd.testing.assert_series_equal(got.sort_index(), want.sort_index(), check_names=False, check_index_type=False)
 
 
-def test_llm_cannot_supply_order_quantities(orders):
-    # extra keys such as order_qty are ignored; quantities still come from T19
-    payload = stock_raw("set", 5, "family", family="EGGS")
-    payload["order_qty"] = 999
-    payload["stock_change"]["order_qty"] = 999
-    a = ask("eggs stock 5", orders, fake_llm(payload))
-    assert a.status == "ok" and a.interpretation.source == "llm"
-    assert 999 not in a.simulation.comparison["order_after"].tolist()
-
-
 def test_forecasts_unchanged_and_input_not_modified(orders):
     before = orders.copy(deep=True)
     a = ask("Use the high demand estimate for perishable products", orders)
@@ -224,30 +214,102 @@ def test_policy_levels_accept_quantile_names(orders):
 
 
 # ---------------------------------------------------------------------------
-# LLM handling: fallback and grounding
+# LLM handling: rules first, LLM only when the rules ask a question; fallback and grounding
 # ---------------------------------------------------------------------------
 
-def test_llm_answer_is_used_when_valid(orders):
-    a = ask("make eggs 8", orders, fake_llm(stock_raw("set", 8, "family", family="EGGS")))
-    assert a.status == "ok" and a.interpretation.source == "llm"
+UNCLEAR = "What if eggs were 8, not 9?"          # two numbers and no from/to: the rules ask
 
 
-def test_llm_invented_number_falls_back_to_rules(orders):
-    a = ask("What if I had 12 eggs?", orders, fake_llm(stock_raw("set", 40, "family", family="EGGS")))
-    assert a.interpretation.source == "rules" and "does not appear" in a.interpretation.llm_error
-    assert row(a, item_of(orders, "EGGS"))["stock_after"] == 12
+def counting_llm(payload):
+    """Fake LLM that records how often it is called."""
+    calls = []
+
+    def fn(system, user):
+        calls.append(user)
+        return payload if isinstance(payload, str) else json.dumps(payload)
+    return CallableLLM(fn, name="fake"), calls
 
 
-def test_llm_garbage_falls_back_to_rules(orders):
-    a = ask("What if I had 12 eggs?", orders, fake_llm("Sure! The order would be 3."))
+def test_rules_answer_first_llm_not_called(orders):
+    llm, calls = counting_llm(stock_raw("set", 99, "family", family="EGGS"))
+    a = ask("What if I had 12 eggs in stock?", orders, llm)
     assert a.status == "ok" and a.interpretation.source == "rules"
+    assert row(a, item_of(orders, "EGGS"))["stock_after"] == 12
+    assert not any("Q:" in c for c in calls)       # understanding step never reached the LLM
 
 
-def test_llm_exception_falls_back_to_rules(orders):
+def test_unsupported_by_rules_is_final(orders):
+    llm, calls = counting_llm(stock_raw("set", 20, "family", family="DAIRY"))
+    assert ask("What if milk is 20% cheaper?", orders, llm).status == "unsupported"
+    assert calls == []
+
+
+def test_llm_used_when_rules_ask(orders):
+    assert ask(UNCLEAR, orders).status == "clarify"                 # rules alone
+    a = ask(UNCLEAR, orders, fake_llm(stock_raw("set", 8, "family", family="EGGS")))
+    assert a.status == "ok" and a.interpretation.source == "llm"
+    assert row(a, item_of(orders, "EGGS"))["stock_after"] == 8
+
+
+def test_llm_invented_number_rejected(orders):
+    a = ask(UNCLEAR, orders, fake_llm(stock_raw("set", 40, "family", family="EGGS")))
+    assert a.status == "clarify" and "does not appear" in a.interpretation.llm_error
+
+
+def test_llm_garbage_keeps_rules_question(orders):
+    a = ask(UNCLEAR, orders, fake_llm("Sure! The order would be 3."))
+    assert a.status == "clarify" and a.interpretation.source == "rules" and a.interpretation.llm_error
+
+
+def test_llm_exception_keeps_rules_question(orders):
     def broken(system, user):
         raise RuntimeError("GPU out of memory")
-    a = ask("What if I had 12 eggs?", orders, CallableLLM(broken))
-    assert a.status == "ok" and a.interpretation.source == "rules"
+    a = ask(UNCLEAR, orders, CallableLLM(broken))
+    assert a.status == "clarify" and "RuntimeError" in a.interpretation.llm_error
+
+
+def test_llm_unsupported_does_not_replace_rules_question(orders):
+    # Colab Dec 15: Qwen answered "unsupported" for "What if I had 20 units of dairy?"
+    payload = {"intent": "unsupported", "stock_change": None, "policy_change": None, "reason": "?"}
+    a = ask("What if I had 20 units of dairy?", orders, fake_llm(payload))
+    assert a.status == "clarify" and a.interpretation.choices          # rules' "which item?" + picker
+
+
+def test_llm_invented_policy_rejected(orders):
+    # Colab Dec 15: Qwen ran expected/high for "What if I change the inventory policy?"
+    payload = {"intent": "whatif", "stock_change": None,
+               "policy_change": {"perishable": "expected", "nonperishable": "high"}, "reason": ""}
+    a = ask("What if I change the inventory policy?", orders, fake_llm(payload))
+    assert a.status == "clarify" and "not named in the question" in a.interpretation.llm_error
+
+
+def test_llm_extra_policy_group_rejected():
+    # Colab Dec 15: Qwen changed both groups for "... for perishables"
+    policy = {"perishable": "high", "nonperishable": "high"}
+    assert grounding_problems({"policy_change": policy}, "use the high estimate for perishables")
+    assert grounding_problems({"policy_change": policy}, "use the high estimate for all products") == []
+
+
+def test_llm_wrong_family_rejected(orders):
+    payload = stock_raw("set", 8, "family", family="DAIRY")
+    a = ask(UNCLEAR, orders, fake_llm(payload))                       # question names eggs
+    assert a.status == "clarify" and "not the one named" in a.interpretation.llm_error
+
+
+def test_llm_cannot_supply_order_quantities(orders):
+    payload = stock_raw("set", 8, "family", family="EGGS")
+    payload["order_qty"] = 999
+    payload["stock_change"]["order_qty"] = 999
+    a = ask(UNCLEAR, orders, fake_llm(payload))
+    assert a.status == "ok" and a.interpretation.source == "llm"
+    assert 999 not in a.simulation.comparison["order_after"].tolist()
+
+
+def test_number_words(orders):
+    # Colab Dec 15: free-form question the old version could not answer
+    a = ask("Suppose I already have thirty eggs on the shelf, what should I order?", orders)
+    assert a.status == "ok" and row(a, item_of(orders, "EGGS"))["stock_after"] == 30
+    assert grounding_problems(stock_raw("set", 30, "family", family="EGGS"), "thirty eggs") == []
 
 
 def test_extract_json_handles_fences_and_text():
@@ -283,8 +345,6 @@ def test_llm_rewording_with_placeholders_is_used(orders):
 
     def fn(system, user):
         calls.append(user)
-        if len(calls) == 1:                       # understanding step
-            return json.dumps(stock_raw("set", 30, "family", family="EGGS"))
         placeholders = sorted(set(__import__("re").findall(r"\{[a-z0-9_]+\}", user)))
         return "Short version: " + " ".join(placeholders) + "."
     a = ask("eggs to 30", orders, CallableLLM(fn))
@@ -294,8 +354,6 @@ def test_llm_rewording_with_placeholders_is_used(orders):
 
 def test_llm_rewording_with_numbers_is_rejected(orders):
     def fn(system, user):
-        if "Q:" in user:
-            return json.dumps(stock_raw("set", 30, "family", family="EGGS"))
         return "The order drops to 3 units."
     a = ask("eggs to 30", orders, CallableLLM(fn))
     assert a.explanation_source == "template"

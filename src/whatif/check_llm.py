@@ -4,8 +4,9 @@ Uses the SAMPLE orders (store 11, first date) so the expected answers are fixed.
     from src.whatif.check_llm import run_check
     run_check(llm=None)          # rules only
     run_check(llm=my_llm)        # an LLM backend
-Each row: the question, the expected status, the expected scenario summary, what was understood,
-whether it matched, and whether the LLM answer was used or the rules took over.
+Each row: the question, the expected status, what was understood, whether it matched, who read it
+(rules or llm) and whether an LLM answer was rejected. Rules go first, so the LLM is only asked
+about questions the rules cannot read.
 """
 import pandas as pd
 
@@ -33,6 +34,16 @@ CASES = [
     ("What if demand for bread doubles?", "unsupported", None),
     ("What if I run a promotion on beverages?", "unsupported", None),
     ("hello", "clarify", None),
+    # free-form questions from the Colab check on Dec 15
+    ("Suppose I already have thirty eggs on the shelf, what should I order?", "ok",
+     "Set stock of item 100000 (EGGS) to 30."),
+    ("Could perishables be ordered more cautiously, using the lower estimate?", "ok",
+     "Order perishable products against the low demand estimate."),
+    ("What happens if I lose 2 units of item 100100?", "clarify", None),
+    ("I'd rather be careful with fresh goods, go with the lower forecast for them", "ok",
+     "Order perishable products against the low demand estimate."),
+    ("Imagine the egg shelf were already stocked with a couple dozen, what then?", "clarify", None),
+    ("What if I lower the forecast for bread?", "unsupported", None),
 ]
 
 

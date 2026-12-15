@@ -4,7 +4,7 @@ Branch `nour/whatif-llm`, made from `main` at f9d6137. **Not merged.** Not revie
 
 ## What it does
 A manager types a question ("What if I increase my current stock of eggs from 10 to 30 units?"). The system:
-1. **Understands** it: a free open-weight LLM (or, with no LLM, built-in rules) fills a fixed JSON schema.
+1. **Understands** it: built-in rules read it first; only if they cannot, an optional free open-weight LLM fills the same fixed JSON schema.
 2. **Validates** it in Python: product, item, numbers, policy values; asks for clarification or rejects.
 3. **Recalculates** with T19 `recommend_orders` (the only source of order quantities).
 4. **Compares** original vs simulated recommendation per product.
@@ -19,7 +19,7 @@ Rejected: prices, discounts, promotions, demand or forecast changes, weather, ho
 - **Read-only use of project code:** `src.decision.recommend_orders` and the column lists, plus `src.evaluate.unit_type`.
 - **No writes:** no Drive, model, parquet or config files are written; the orders table passed in is never modified (checked on every call).
 - **Failure-safe:** a missing or broken LLM falls back to the rules and template; a bad saved table gives a message, not a crash. The T20 hookup is off by default (see below).
-- `python -m pytest tests/ -q`: 135 passed on this branch (79 existing T19 + 56 new). Also run on a copy of `zahraa/t20-app` with these files added: T20 tests, T19 tests and the new tests all pass together.
+- `python -m pytest tests/ -q`: 142 passed on this branch (79 existing T19 + 63 new), also on Colab. Also run on a copy of `zahraa/t20-app` with these files added: T20 tests, T19 tests and the new tests all pass together.
 
 ## Files
 | File | Purpose |
@@ -27,14 +27,14 @@ Rejected: prices, discounts, promotions, demand or forecast changes, weather, ho
 | `src/whatif/schema.py` | JSON schema, `validate_raw()` (all checks), plain-English description |
 | `src/whatif/rules.py` | Rule-based parser (fallback, and default with no LLM) |
 | `src/whatif/llm.py` | Free backends: Ollama (local) or Hugging Face transformers (Colab); JSON extraction |
-| `src/whatif/interpret.py` | Prompt, few-shot examples, grounding check, LLM → rules fallback |
+| `src/whatif/interpret.py` | Rules first, LLM only when the rules ask; prompt, grounding checks |
 | `src/whatif/engine.py` | Runs original + simulated through `recommend_orders`, safety checks, comparison |
 | `src/whatif/narrate.py` | Template explanation, optional LLM rewording + validator |
 | `src/whatif/simulator.py` | `ask()`, `ask_for_item()`, SAMPLE data |
 | `src/whatif/page.py` | Streamlit panel `render(orders)` |
 | `src/whatif/demo_app.py` | Standalone demo app (no T20 needed) |
-| `src/whatif/check_llm.py` | 16 labelled questions to compare rules vs an LLM |
-| `tests/test_whatif.py` | 56 tests, no network, fake LLMs |
+| `src/whatif/check_llm.py` | 22 labelled questions to compare rules vs an LLM |
+| `tests/test_whatif.py` | 63 tests, no network, fake LLMs (incl. the Colab failure cases) |
 | `notebooks/11_whatif_llm_nour.ipynb` | Colab check with Qwen2.5-1.5B-Instruct (outputs cleared, no writes) |
 | `requirements-whatif.txt` | Extra packages for this feature only |
 | `notes/whatif_t20_integration.patch` | Optional T20 hookup, NOT applied |
@@ -50,7 +50,8 @@ Rejected: prices, discounts, promotions, demand or forecast changes, weather, ho
 
 ## Safety rules (from the proposal) and how they are enforced
 - **LLM never calculates orders:** it only returns the JSON fields; extra keys such as `order_qty` are ignored. Every quantity comes from `recommend_orders` (test: `test_llm_cannot_supply_order_quantities`).
-- **Grounding:** every number and item number in the LLM answer must appear in the question (0 allowed for "no stock"). Otherwise the LLM answer is rejected and the rules answer.
+- **Rules first:** the LLM is asked only when the rules would ask a clarification question, and its answer is used only if it gives a valid scenario or a "which item?" list. It can never override a rules answer or turn a question into "unsupported".
+- **Grounding:** every number (digits or words), item number, ordering level and product group in the LLM answer must be named in the question (0 allowed for "no stock"); a group may only change if the question names it or all products. Otherwise the LLM answer is rejected.
 - **Validation:** finite, ≥ 0 and ≤ 100,000; the item must exist for this store/date; the group must exist; one value is never copied to several items (asks "which item?" and offers a picker); a remove that would make stock negative is not clipped but asked about; the stated current stock is compared with the saved stock and a note is shown.
 - **Forecasts unchanged:** q10/q50/q90 checked identical in the saved, original and simulated tables.
 - **Reproducible original:** the original is recomputed with `recommend_orders` and must equal the saved `order_qty`, otherwise the comparison is refused.
@@ -65,8 +66,21 @@ Rejected: prices, discounts, promotions, demand or forecast changes, weather, ho
 - The data has item numbers and product groups, not product names: "eggs" maps to the group EGGS; with several EGGS items the user picks the item.
 - The rule parser understands common phrasings only; unusual wording becomes a clarification question.
 - The real LLM was not run in the build environment (no model download there): LLM handling is tested with fake LLMs; notebook 11 runs the real model on Colab.
-- A 1.5B model can misread questions; grounding + validation + fallback limit the damage, but wrong-but-valid readings are possible, so the "Understood as" line is always shown.
+- A 1.5B model misreads many questions (see Results). With rules first and grounding, a fake LLM that always invents a scenario changes none of the 22 labelled answers, but an unusual question that only the LLM reads could still be misread, so the "Understood as" line is always shown.
 
-## Results (fill in after notebook 11)
-- Rules: 16 of 16 labelled questions matched (SAMPLE data).
-- LLM (model, GPU): _ of 16 matched; LLM answer used _ times; fallback _ times.
+## Results (Colab, Dec 15, Tesla T4, Qwen/Qwen2.5-1.5B-Instruct)
+**Run 1 (commit 8b70dac: LLM first, numbers-only grounding).**
+- Rules alone: 16 of 16 labelled questions matched (SAMPLE data).
+- LLM first: 9 of 16 matched (LLM answer used 14 times, rejected twice).
+- Worst miss: "What if I change the inventory policy?" → the LLM invented a policy (expected / high) and it was simulated instead of asking.
+- Other misses:
+  - "switch … for perishables" also changed non-perishable products;
+  - "unsupported" was returned for valid or unclear questions ("5 more eggs", "20 units of dairy", "hello");
+  - "demand for bread doubles" was asked about instead of rejected.
+- "thirty eggs" was rejected by the grounding check (the number was written as a word).
+- One LLM rewording was rejected for a banned word ("always") and the template was used, as designed.
+
+**Change (commit 2):** rules first, LLM only when the rules ask; ordering levels and product groups grounded as well as numbers; number words read ("thirty" → 30, "a dozen" → 12, vague amounts like "a couple dozen" are asked about); "fresh goods" read as perishable; "the lower forecast" read as an ordering level (only "lower the forecast" is a forecast change). Six free-form questions added to the labelled set.
+- Rules alone: 22 of 22.
+- A fake LLM that always answers with an invented policy, an invented stock change, "unsupported" or garbage: 22 of 22, LLM answer used 0 times.
+- Run 2 on Colab (real model): _ of 22 matched; LLM answer used _ times, rejected _ times.

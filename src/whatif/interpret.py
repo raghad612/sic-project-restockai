@@ -1,14 +1,22 @@
-"""Question -> validated scenario. Uses the LLM when one is configured, else the rule parser.
+"""Question -> validated scenario. Rules first; the LLM only when the rules cannot understand.
 
-The LLM only fills in the RAW scenario dictionary (schema.py). Its answer is then:
-1. parsed as JSON (invalid JSON -> rule parser),
-2. grounded: every number and item number it returns must appear in the question,
-3. validated in Python against the saved orders (validate_raw).
+Order (decided after the Colab check on Dec 15: rules 16/16, Qwen2.5-1.5B alone 9/16):
+1. The rule parser reads the question. If it finds a valid scenario (ok) or an unsupported
+   request, that answer is final and the LLM is not called.
+2. Otherwise (the rules would ask for clarification) and an LLM is configured, the LLM fills the
+   RAW scenario dictionary (schema.py). Its answer is:
+   a. parsed as JSON (invalid -> the rules' question stands),
+   b. grounded in the question: every number, item number, ordering level and product group
+      it returns must be named in the question,
+   c. validated in Python against the saved orders (validate_raw).
+   It is used only if it gives a valid scenario or a "which item?" list; otherwise the rules'
+   clarification question stands (the LLM never turns a question into "unsupported").
 """
 import json
 import re
 
 from src.whatif import rules
+from src.whatif.rules import LEVEL_WORDS, words_to_digits
 from src.whatif.llm import LLMError, extract_json
 from src.whatif.schema import Interpretation, slice_summary, validate_raw
 
@@ -65,15 +73,68 @@ def build_user_prompt(question, orders):
 
 
 def numbers_in(text):
-    return {float(n) for n in re.findall(r"\d+(?:\.\d+)?", text)}
+    """Numbers in the question, digits or words ('thirty' -> 30)."""
+    return {float(n) for n in re.findall(r"\d+(?:\.\d+)?", words_to_digits(text.lower()))}
 
 
-def grounding_problems(raw, question):
-    """Numbers or item numbers in the LLM answer that do not appear in the question."""
+GROUP_WORDS = {
+    "perishable": r"\b(perishables?|fresh goods|fresh products|fresh food|fresh items|fresh)\b",
+    "nonperishable": r"\b(non[\s-]?perishables?|other products|everything else|dry goods|shelf[\s-]stable)\b",
+    "both": r"\b(all|every|everything|both|whole store|all products)\b",
+}
+
+
+def policy_grounding_problems(policy, question):
+    """Each ordering level must be named in the question; a group may only change if the question
+    names it (or names all products, or no group at all)."""
     problems = []
-    stock = raw.get("stock_change") if isinstance(raw, dict) else None
+    if not isinstance(policy, dict):
+        return problems
+    text = " " + question.lower() + " "
+    without_non = re.sub(GROUP_WORDS["nonperishable"], " ", text)
+    names_per = re.search(GROUP_WORDS["perishable"], without_non) is not None
+    names_non = re.search(GROUP_WORDS["nonperishable"], text) is not None
+    names_all = re.search(GROUP_WORDS["both"], text) is not None
+    for group in ("perishable", "nonperishable"):
+        level = policy.get(group)
+        if level is None:
+            continue
+        name = {"q10": "low", "q50": "expected", "q90": "high"}.get(str(level).lower(), str(level).lower())
+        pattern = LEVEL_WORDS.get(name)
+        if pattern is None or not re.search(pattern, text):
+            problems.append(f"ordering level {level!r} for {group} is not named in the question")
+        if names_all or not (names_per or names_non):
+            continue
+        if group == "perishable" and not names_per:
+            problems.append("perishable products changed but the question names only other products")
+        if group == "nonperishable" and not names_non:
+            problems.append("non-perishable products changed but the question names only perishable products")
+    return problems
+
+
+def family_grounding_problems(stock, question, orders):
+    """A product group returned by the LLM must be the one the question names (rules' matcher)."""
+    family = stock.get("family")
+    if family in (None, "") or orders is None:
+        return []
+    text = " " + words_to_digits(question.lower()) + " "
+    named, _ = rules.find_family(text, orders["family"].astype(str).unique())
+    if named is None or str(family).strip().upper() != named:
+        return [f"product group {family!r} is not the one named in the question"]
+    return []
+
+
+def grounding_problems(raw, question, orders=None):
+    """Values in the LLM answer that the question does not support."""
+    problems = []
+    if not isinstance(raw, dict):
+        return problems
+    problems += policy_grounding_problems(raw.get("policy_change"), question)
+    stock = raw.get("stock_change")
     if not isinstance(stock, dict):
         return problems
+    if stock.get("item_nbr") in (None, ""):
+        problems += family_grounding_problems(stock, question, orders)
     in_question = numbers_in(question)
     for key in ("amount", "stated_current", "item_nbr"):
         value = stock.get(key)
@@ -107,19 +168,28 @@ def interpret(question, orders, llm=None):
     if len(question) > 500:
         return Interpretation("clarify", message="Please keep the question under 500 characters.",
                               source="rules")
-    if llm is None:
-        return interpret_with_rules(question, orders)
 
+    # 1. rules first: a valid or an unsupported reading is final
+    by_rules = interpret_with_rules(question, orders)
+    if llm is None or by_rules.status in ("ok", "unsupported"):
+        return by_rules
+
+    # 2. the rules would ask a question: try the LLM
     try:
         text = llm.generate(SYSTEM_PROMPT, build_user_prompt(question, orders), json_mode=True)
         raw = extract_json(text)
     except LLMError as exc:
-        return interpret_with_rules(question, orders, llm_error=str(exc))
+        by_rules.llm_error = str(exc)
+        return by_rules
     except Exception as exc:            # any backend crash must not stop the simulator
-        return interpret_with_rules(question, orders, llm_error=f"{type(exc).__name__}: {exc}")
+        by_rules.llm_error = f"{type(exc).__name__}: {exc}"
+        return by_rules
 
-    problems = grounding_problems(raw, question)
+    problems = grounding_problems(raw, question, orders)
     if problems:
-        return interpret_with_rules(question, orders,
-                                    llm_error="LLM answer rejected: " + "; ".join(problems))
-    return validate_raw(raw, orders, source="llm")
+        by_rules.llm_error = "LLM answer rejected: " + "; ".join(problems)
+        return by_rules
+    by_llm = validate_raw(raw, orders, source="llm")
+    if by_llm.status == "ok" or by_llm.choices:
+        return by_llm
+    return by_rules                     # the LLM found no usable scenario: keep the rules' question
