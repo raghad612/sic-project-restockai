@@ -130,3 +130,114 @@ The official files come from the first run, made with the code of the Colab note
 A rerun of the whole script (`python -m src.dl`, same seed) into a scratch folder gave slightly different numbers (validation 42.1344%, test 45.7655%), because GPU runs are not perfectly repeatable. The official files were not replaced. The official run log has the rows A, B, C and C_refit. A run of the script appends rows named `C_script_val` and `C_script_refit`, so those rows are not in the official log.
 
 After the last code change (asserts and shared scoring code) the training functions and `run_final` were not run again. Only the preparation, table and scoring functions were checked on the real data.
+
+
+## 12. T18 tuning (validation only, one session, Tesla T4)
+
+Validation count-family WAPE, chosen on seed 42 only. Rule fixed in advance: a candidate qualifies if C_ref WAPE - candidate WAPE >= 0.20 points; if several qualify, the lowest WAPE wins. All numbers are from `dl_run_log_v2.csv` (rounded to 4 decimals).
+
+### 12.1 Configurations
+
+| Config | Hidden layers | Dropout | Learning rate | Parameters | Change vs C |
+|---|---|---|---|---|---|
+| C (C_ref) | 128, 64 | 0.2 | 0.0005 | 12,916 | reference |
+| D | 256, 128 | 0.2 | 0.0005 | 41,716 | wider |
+| E | 128, 64 | 0.1 | 0.0005 | 12,916 | less dropout |
+| F | 128, 64, 32 | 0.2 | 0.0005 | 14,964 | deeper |
+| G | 256, 128, 64 | 0.2 | 0.0005 | 49,908 | wider and deeper (B's layers with C's dropout and learning rate) |
+
+All use embedding sizes 4 (family, class, store) and 3 (weekday, month).
+
+Note: `build_model` adds dropout after every hidden layer except the last, so C, D and E have one dropout layer and F and G have two. D and E change one aspect of C; F is not only deeper (it also has a second dropout layer), and G changes width, depth and the number of dropout layers.
+
+### 12.2 All attempts
+
+| run_id | Config | Seed | Status | Epochs run | Best epoch | Best val loss | Val count MAE | Val count WAPE | Minutes |
+|---|---|---|---|---|---|---|---|---|---|
+| C_ref_attempt1 | C_ref | 42 | completed | 8 | 5 | 0.4825 | 10.3176 | 42.1141 | 0.73 |
+| D_attempt1 | D | 42 | completed | 12 | 9 | 0.4754 | 10.1115 | 41.2731 | 1.14 |
+| E_attempt1 | E | 42 | completed | 11 | 8 | 0.4788 | 10.2194 | 41.7132 | 1.04 |
+| F_attempt1 | F | 42 | completed | 22 | 19 | 0.5338 | 12.3505 | 50.4122 | 1.91 |
+| G_attempt1 | G | 42 | completed | 11 | 8 | 0.5159 | 11.8517 | 48.3762 | 1.23 |
+| D_seed43_attempt1 | D | 43 | completed | 13 | 10 | 0.4762 | 10.1363 | 41.3742 | 1.14 |
+| D_seed44_attempt1 | D | 44 | completed | 10 | 7 | 0.4811 | 10.4077 | 42.4822 | 0.87 |
+| D_valpred_attempt1 | D | 42 | completed | 19 | 16 | 0.4738 | 10.0735 | 41.1178 | 2.00 |
+
+8 attempts, all completed on their first attempt (no failed or stopped attempts, no reruns). The first 7 are the tuning runs; D_valpred_attempt1 is the validation-prediction rerun of task 12 (same procedure as D_attempt1), not a tuning result. Training minutes used: 10.07 of 60.
+
+### 12.3 Decision rule (seed 42)
+
+| Config | Val count WAPE | C_ref - candidate | Qualifies (>= 0.20) |
+|---|---|---|---|
+| C_ref | 42.1141 | reference | - |
+| D | 41.2731 | +0.8410 | yes |
+| E | 41.7132 | +0.4009 | yes |
+| F | 50.4122 | -8.2981 | no |
+| G | 48.3762 | -6.2621 | no |
+
+Decision (task 10): Path A, winner D (D and E qualify; D has the lower WAPE). C_ref reproduces T13's config C closely (validation WAPE 42.1141 vs 42.1239).
+
+### 12.4 Config D across seeds
+
+| Seed | Role | Epochs run | Best epoch | Val count WAPE |
+|---|---|---|---|---|
+| 42 | selection seed | 12 | 9 | 41.2731 |
+| 43 | extra seed | 13 | 10 | 41.3742 |
+| 44 | extra seed | 10 | 7 | 42.4822 |
+
+- Seed 42 (selection seed, reported separately): 41.2731
+- Seeds 43 and 44: mean 41.9282, sample std (ddof=1) 0.7834
+- All three seeds (descriptive only): mean 41.7098, sample std (ddof=1) 0.6708, range 1.2091
+- Seed 42 was used to choose D, so the seed 43 and 44 results are descriptive and subject to selection bias. C_ref was run with seed 42 only.
+
+### 12.5 Official test result (Path A)
+
+- Validation predictions: model trained on fit rows only (D, seed 42, same early-stopping procedure as D_attempt1), logged as D_valpred_attempt1: best epoch 16 (D_attempt1: 9), validation count-family WAPE 41.1178. The official D seed-42 tuning result used for the decision stays 41.2731 (D_attempt1). GPU runs are not perfectly repeatable.
+- Final refit (finalization run, recorded in `dl_finalization_log_v2.csv`, not in the tuning budget): D_refit_attempt1, config D, seed 42, frozen at 9 epochs (9 run), 0.83 min, Tesla T4, status completed. Statistics, vocabularies and cardinalities recomputed from fit + validation rows; the test rows were prepared only after the refit.
+- Test predicted and scored once.
+
+Count-family results on the same scored rows (validation 142,411 rows, count-family 101,562; test 232,327 rows, count-family 165,512):
+
+| Model | Val. MAE | Val. WAPE | Test MAE | Test WAPE |
+|---|---|---|---|---|
+| Baseline (lag 7) | 14.5125 | 59.2370 | 14.4521 | 59.0879 |
+| LightGBM | 10.0426 | 40.9917 | 10.1899 | 41.6618 |
+| MLP v1 (C) | 10.3200 | 42.1239 | 11.2457 | 45.9783 |
+| MLP v2 (D) | 10.0735 | 41.1178 | 10.5447 | 43.1126 |
+
+Test WAPE by family (%):
+
+| Family | Baseline | LightGBM | MLP v1 (C) | MLP v2 (D) |
+|---|---|---|---|---|
+| BEVERAGES | 60.51 | 43.58 | 48.84 | 45.08 |
+| BREAD/BAKERY | 36.90 | 27.65 | 34.08 | 30.13 |
+| CLEANING | 82.39 | 60.42 | 60.95 | 60.68 |
+| DAIRY | 47.08 | 35.58 | 39.55 | 36.40 |
+| DELI | 49.16 | 35.80 | 39.13 | 37.59 |
+| EGGS | 45.00 | 41.45 | 49.63 | 45.60 |
+| FROZEN FOODS | 50.95 | 46.98 | 46.33 | 40.54 |
+| GROCERY I | 59.72 | 39.71 | 43.21 | 41.03 |
+| HOME CARE | 70.52 | 47.34 | 46.74 | 46.13 |
+| LIQUOR,WINE,BEER | 85.30 | 58.84 | 60.00 | 55.80 |
+| MEATS | 32.23 | 24.68 | 36.49 | 31.37 |
+| PERSONAL CARE | 62.05 | 39.85 | 41.61 | 40.73 |
+| POULTRY | 57.34 | 44.67 | 47.90 | 45.65 |
+| PRODUCE | 34.85 | 27.06 | 37.19 | 32.00 |
+
+- Re-scored with `src/evaluate.py` from `dl_predictions_v2.parquet` (374,738 rows): same 31 rows and order as `dl_metrics_v2.csv`, largest difference 3.6e-15 in MAE and 7.1e-15 in WAPE.
+- Files (restockai-work/outputs): dl_predictions_v2.parquet, dl_metrics_v2.csv, dl_model_v2.keras (refit model of config D), dl_history_v2.png, dl_run_log_v2.csv, dl_finalization_log_v2.csv. Code: `src/dl_final.py` (`refit_and_test_once`). v1 files unchanged.
+- Keras version: `dl_model_v2.keras` was saved with Keras 3.15.1 (the Colab runtime of the final run), while `requirements.txt` pins keras 3.13.2 and `dl_model_v1.keras` was saved with 3.13.2. Loading the v2 model under 3.13.2 was not tested.
+
+### 12.6 Interpretation (Raghad)
+
+**B configuration.** In T13, config B had the highest validation error (count-family WAPE 48.48%, compared with 42.38% for A and 42.12% for C). B was wider and deeper and used more dropout. The official log does not include epoch-level history for B, so the cause cannot be isolated. Architecture, dropout, learning rate, and their interactions are possible explanations, not confirmed causes. In T18, F (deeper) and G (B's architecture with C's dropout and learning rate) were also worse than C_ref (50.41% and 48.38%, compared with 42.11%). These results are consistent with the earlier B result but do not identify a cause.
+
+**Tuning results.** C_ref reproduced T13's C result closely (42.114% compared with 42.124%). D (wider) and E (less dropout) both cleared the predefined 0.20-percentage-point threshold on seed 42, with improvements of 0.841 and 0.401 points, respectively. D had the lowest WAPE and was selected. This threshold was a practical selection rule, not a statistical significance test.
+
+**Seeds and validation rerun.** Seed 42 selected D, so results from seeds 43 and 44 (41.374% and 42.482%) are descriptive and subject to selection bias. D's three-seed range (1.209 percentage points) is larger than its seed-42 gain over C_ref (0.841 points). C_ref has only one seed, so D's results for seeds 43 and 44 have no like-for-like C comparison. The validation-prediction rerun, `D_valpred_attempt1`, did not reproduce `D_attempt1` (best epoch 16 and WAPE 41.1178%, compared with best epoch 9 and 41.2731%). This indicates run-to-run variability. The official selection result remains 41.2731%, and the final refit stayed frozen at 9 epochs as decided in advance. The rerun's best epoch of 16 was not used to change the frozen epoch count.
+
+**Test result.** The single scored test run of D (seed 42, refit on fit plus validation, for 9 epochs) gave count-family WAPE of 43.1126%, compared with 45.9783% for v1 C. This is a lower WAPE on this test run, not evidence of a reliable improvement across seeds or repeated runs. The validation rows in `dl_predictions_v2` come from the rerun `D_valpred_attempt1`, not from `D_attempt1`. The test period did not influence model selection or the frozen epoch decision.
+
+**Limitations.** Validation had already been used in T13 and is not fully fresh. Embedding size was not evaluated. C_ref has only one seed, and the D test result is based on one run and one seed.
+
+**Did tuning change the MLP's position?** The validation results do not establish a robust improvement: D's seed-42 gain over C_ref is smaller than D's own three-seed range, and C_ref has only one seed. On test, D had a lower WAPE than v1 C in one run, which is insufficient to conclude that tuning reliably improved the MLP. The comparison between ML and DL is left to T14.
