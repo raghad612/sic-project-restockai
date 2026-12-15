@@ -103,4 +103,5 @@ Rejected: prices, discounts, promotions, demand or forecast changes, weather, ho
   - Multi-product explanations were rejected (missing {n_changed}); the template was used.
 
 **Change (commit 6):** multi-product explanations need any 2 of the given numbers instead of two fixed ones, plus a direction check when every changed order goes the same way. Tests: 154 pass.
-- Run 5 on Colab: _ (fill in the LLM-first summary line).
+- **Run 5 on Colab (Dec 15, T4, Qwen/Qwen2.5-3B-Instruct, LLM-first, commit 5470362):** 22 of 22; question read by the LLM 13 of 22; **explanation written by the LLM 4 of 12** (now including a multi-product one). One multi-product explanation was rejected by the direction check (it said orders go down; all went up) and the template was used. Real data: same as Run 4.
+- **App with the LLM (notebook section 7):** the demo app started on the Colab T4 with the real orders and a temporary public link (Cloudflare quick tunnel). The first version of the cell waited forever for the link; it now prints each step and stops after 60 seconds.
