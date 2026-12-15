@@ -1,0 +1,373 @@
+"""Tests for the What-If simulator (src/whatif). Small artificial tables only: no Drive files,
+no model, no network. The LLM is replaced by fake functions.
+Run from the repo root: python -m pytest tests/test_whatif.py -q
+"""
+import json
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from src.decision import OUTPUT_COLUMNS, recommend_orders
+from src.whatif import llm as llm_module
+from src.whatif.engine import WhatIfError, run_scenario, saved_policy
+from src.whatif.interpret import grounding_problems
+from src.whatif.llm import CallableLLM, LLMError, extract_json
+from src.whatif.narrate import validate_reword
+from src.whatif.schema import Scenario, StockChange, validate_raw
+from src.whatif.simulator import ask, make_sample_orders
+
+POLICY = {"perishable": "q50", "nonperishable": "q90"}
+
+
+@pytest.fixture(scope="module")
+def all_orders():
+    return make_sample_orders()
+
+
+@pytest.fixture
+def orders(all_orders):
+    """One store and one date (17 products: EGGS has 1 item, every other family 2)."""
+    first = all_orders["date"].min()
+    return all_orders[(all_orders["date"] == first) & (all_orders["store_nbr"] == 11)].reset_index(drop=True)
+
+
+def item_of(orders, family):
+    return int(orders.loc[orders["family"].astype(str) == family, "item_nbr"].iloc[0])
+
+
+def row(answer, item):
+    c = answer.simulation.comparison
+    return c[c["item_nbr"] == item].iloc[0]
+
+
+def fake_llm(payload):
+    """An LLM that always answers with this JSON (dict) or raw text (str)."""
+    text = payload if isinstance(payload, str) else json.dumps(payload)
+    return CallableLLM(lambda system, user: text, name="fake")
+
+
+def stock_raw(action, amount, target, item=None, family=None, stated=None):
+    return {"intent": "whatif", "policy_change": None, "reason": "",
+            "stock_change": {"action": action, "amount": amount, "target": target, "item_nbr": item,
+                             "family": family, "stated_current": stated}}
+
+
+# ---------------------------------------------------------------------------
+# sample data
+# ---------------------------------------------------------------------------
+
+def test_sample_has_t19_schema(all_orders):
+    assert list(all_orders.columns) == OUTPUT_COLUMNS
+    assert (all_orders["stock_source"] == "demo_zero").all()
+
+
+# ---------------------------------------------------------------------------
+# the four example questions from the proposal (rules, no LLM)
+# ---------------------------------------------------------------------------
+
+def test_eggs_from_10_to_30(orders):
+    eggs = item_of(orders, "EGGS")
+    a = ask("What if I increase my current stock of eggs from 10 to 30 units?", orders)
+    assert a.status == "ok"
+    r = row(a, eggs)
+    assert r["stock_before"] == 0 and r["stock_after"] == 30
+    expected = max(0.0, np.ceil(r["q50"] - 30 - 1e-9))
+    assert r["order_after"] == expected
+    assert a.simulation.affected == [eggs]
+    assert any("10" in n and "saved" in n for n in a.notes)        # stated 10 differs from saved 0
+
+
+def test_zero_stock_everything(orders):
+    a = ask("What if I start tomorrow with zero stock?", orders)
+    assert a.status == "ok"
+    assert set(a.interpretation.scenario.stock.items) == set(orders["item_nbr"].astype(int))
+    assert not a.simulation.comparison["order_changed"].any()       # saved stock is already 0
+
+
+def test_change_policy_without_detail_asks(orders):
+    a = ask("What if I change the inventory policy?", orders)
+    assert a.status == "clarify" and a.simulation is None
+
+
+def test_units_available_without_product_asks(orders):
+    a = ask("How would my recommended order change if I had 20 units available?", orders)
+    assert a.status == "clarify"
+
+
+# ---------------------------------------------------------------------------
+# T19 is the only source of order quantities
+# ---------------------------------------------------------------------------
+
+def test_simulated_orders_equal_recommend_orders(orders):
+    item = int(orders["item_nbr"].iloc[3])
+    a = ask(f"What if item {item} had 7 units in stock?", orders)
+    assert a.status == "ok"
+    forecasts = orders[[c for c in OUTPUT_COLUMNS[:8]]]
+    stock = orders[["date", "store_nbr", "item_nbr"]].copy()
+    stock["stock_on_hand"] = np.where(orders["item_nbr"] == item, 7.0, 0.0)
+    direct = recommend_orders(forecasts, POLICY, stock=stock)
+    got = a.simulation.comparison.set_index("item_nbr")["order_after"]
+    want = direct.set_index("item_nbr")["order_qty"]
+    pd.testing.assert_series_equal(got.sort_index(), want.sort_index(), check_names=False, check_index_type=False)
+
+
+def test_llm_cannot_supply_order_quantities(orders):
+    # extra keys such as order_qty are ignored; quantities still come from T19
+    payload = stock_raw("set", 5, "family", family="EGGS")
+    payload["order_qty"] = 999
+    payload["stock_change"]["order_qty"] = 999
+    a = ask("eggs stock 5", orders, fake_llm(payload))
+    assert a.status == "ok" and a.interpretation.source == "llm"
+    assert 999 not in a.simulation.comparison["order_after"].tolist()
+
+
+def test_forecasts_unchanged_and_input_not_modified(orders):
+    before = orders.copy(deep=True)
+    a = ask("Use the high demand estimate for perishable products", orders)
+    assert a.status == "ok"
+    pd.testing.assert_frame_equal(orders, before)
+    c = a.simulation.comparison
+    for q in ("q10", "q50", "q90"):
+        np.testing.assert_array_equal(c[q].to_numpy(), orders.sort_values("item_nbr")[q].to_numpy(dtype=float))
+
+
+def test_original_is_reproduced(orders):
+    a = ask("Use the high demand estimate for perishable products", orders)
+    c = a.simulation.comparison.set_index("item_nbr")["order_before"].sort_index()
+    saved = orders.set_index("item_nbr")["order_qty"].sort_index()
+    pd.testing.assert_series_equal(c, saved, check_names=False, check_index_type=False)
+
+
+def test_only_intended_inputs_change(orders):
+    eggs = item_of(orders, "EGGS")
+    a = ask("What if I had 12 eggs in stock?", orders)
+    c = a.simulation.comparison
+    others = c[c["item_nbr"] != eggs]
+    assert (others["stock_before"] == others["stock_after"]).all()
+    assert (others["rule_before"] == others["rule_after"]).all()
+    assert (others["order_before"] == others["order_after"]).all()
+
+
+def test_policy_change_only_touches_its_group(orders):
+    a = ask("Use the high demand estimate for perishable products", orders)
+    c = a.simulation.comparison
+    assert (c.loc[c["perishable"], "rule_after"] == "perishable_q90").all()
+    assert (c.loc[~c["perishable"], "rule_after"] == c.loc[~c["perishable"], "rule_before"]).all()
+    assert (c["stock_before"] == c["stock_after"]).all()
+
+
+def test_non_zero_saved_stock(orders):
+    """Saved table with provided stock: original reproduced, 'add' starts from the saved stock."""
+    eggs = item_of(orders, "EGGS")
+    forecasts = orders[OUTPUT_COLUMNS[:8]]
+    stock = orders[["date", "store_nbr", "item_nbr"]].copy()
+    stock["stock_on_hand"] = 4.0
+    saved = recommend_orders(forecasts, POLICY, stock=stock)
+    a = ask("add 5 units of eggs", saved)
+    assert a.status == "ok"
+    r = row(a, eggs)
+    assert r["stock_before"] == 4 and r["stock_after"] == 9
+
+
+# ---------------------------------------------------------------------------
+# validation and clarification
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("question", ["What if milk is 20% cheaper?", "What if I run a promotion on bread?",
+                                      "What if demand for bread doubles?", "Increase the forecast by 10"])
+def test_unsupported(orders, question):
+    assert ask(question, orders).status == "unsupported"
+
+
+@pytest.mark.parametrize("question", ["", "hello", "What if I change the strategy?"])
+def test_unclear(orders, question):
+    assert ask(question, orders).status == "clarify"
+
+
+def test_family_with_several_items_asks_which(orders):
+    a = ask("What if I had 20 units of dairy?", orders)
+    assert a.status == "clarify" and "Which item" in a.message
+
+
+def test_family_zero_is_allowed(orders):
+    a = ask("what if bread/bakery has zero stock", orders)
+    assert a.status == "ok" and len(a.interpretation.scenario.stock.items) == 2
+
+
+def test_unknown_item_asks(orders):
+    assert ask("What if item 999999 had 5 units?", orders).status == "clarify"
+
+
+def test_negative_result_asks(orders):
+    assert ask("what if I lose 3 eggs", orders).status == "clarify"
+
+
+@pytest.mark.parametrize("amount", [-1, float("nan"), float("inf"), "ten", True, 10 ** 9])
+def test_invalid_amounts_rejected(orders, amount):
+    raw = stock_raw("set", amount, "family", family="EGGS")
+    assert validate_raw(raw, orders).status == "clarify"
+
+
+@pytest.mark.parametrize("raw", [None, [], "text", {"intent": "maybe"},
+                                 {"intent": "whatif", "stock_change": None, "policy_change": None},
+                                 {"intent": "whatif", "policy_change": {"perishable": "q75"}},
+                                 {"intent": "whatif", "stock_change": {"action": "double", "amount": 2}}])
+def test_bad_parser_output_never_crashes(orders, raw):
+    assert validate_raw(raw, orders).status == "clarify"
+
+
+def test_policy_levels_accept_quantile_names(orders):
+    raw = {"intent": "whatif", "stock_change": None, "policy_change": {"perishable": "q90", "nonperishable": "low"}}
+    i = validate_raw(raw, orders)
+    assert i.status == "ok" and i.scenario.policy == {"perishable": "q90", "nonperishable": "q10"}
+
+
+# ---------------------------------------------------------------------------
+# LLM handling: fallback and grounding
+# ---------------------------------------------------------------------------
+
+def test_llm_answer_is_used_when_valid(orders):
+    a = ask("make eggs 8", orders, fake_llm(stock_raw("set", 8, "family", family="EGGS")))
+    assert a.status == "ok" and a.interpretation.source == "llm"
+
+
+def test_llm_invented_number_falls_back_to_rules(orders):
+    a = ask("What if I had 12 eggs?", orders, fake_llm(stock_raw("set", 40, "family", family="EGGS")))
+    assert a.interpretation.source == "rules" and "does not appear" in a.interpretation.llm_error
+    assert row(a, item_of(orders, "EGGS"))["stock_after"] == 12
+
+
+def test_llm_garbage_falls_back_to_rules(orders):
+    a = ask("What if I had 12 eggs?", orders, fake_llm("Sure! The order would be 3."))
+    assert a.status == "ok" and a.interpretation.source == "rules"
+
+
+def test_llm_exception_falls_back_to_rules(orders):
+    def broken(system, user):
+        raise RuntimeError("GPU out of memory")
+    a = ask("What if I had 12 eggs?", orders, CallableLLM(broken))
+    assert a.status == "ok" and a.interpretation.source == "rules"
+
+
+def test_extract_json_handles_fences_and_text():
+    assert extract_json('Here:\n```json\n{"a": {"b": "}"}}\n```') == {"a": {"b": "}"}}
+    with pytest.raises(LLMError):
+        extract_json("no json here")
+
+
+def test_grounding_allows_zero_in_words():
+    assert grounding_problems(stock_raw("set", 0, "all"), "what if I start with no stock") == []
+    assert grounding_problems(stock_raw("set", 5, "all"), "what if I start with no stock")
+
+
+def test_from_env_default_is_none(monkeypatch):
+    monkeypatch.delenv(llm_module.BACKEND_ENV, raising=False)
+    assert llm_module.from_env() is None
+    monkeypatch.setenv(llm_module.BACKEND_ENV, "paid-api")
+    with pytest.raises(LLMError):
+        llm_module.from_env()
+
+
+def test_ollama_unreachable_is_llm_error():
+    with pytest.raises(LLMError):
+        llm_module.OllamaLLM(host="http://127.0.0.1:9", timeout=2).generate("s", "u")
+
+
+# ---------------------------------------------------------------------------
+# explanation wording
+# ---------------------------------------------------------------------------
+
+def test_llm_rewording_with_placeholders_is_used(orders):
+    calls = []
+
+    def fn(system, user):
+        calls.append(user)
+        if len(calls) == 1:                       # understanding step
+            return json.dumps(stock_raw("set", 30, "family", family="EGGS"))
+        placeholders = sorted(set(__import__("re").findall(r"\{[a-z0-9_]+\}", user)))
+        return "Short version: " + " ".join(placeholders) + "."
+    a = ask("eggs to 30", orders, CallableLLM(fn))
+    assert a.explanation_source == "llm"
+    assert "{" not in a.explanation
+
+
+def test_llm_rewording_with_numbers_is_rejected(orders):
+    def fn(system, user):
+        if "Q:" in user:
+            return json.dumps(stock_raw("set", 30, "family", family="EGGS"))
+        return "The order drops to 3 units."
+    a = ask("eggs to 30", orders, CallableLLM(fn))
+    assert a.explanation_source == "template"
+    assert any("rejected" in n for n in a.notes)
+
+
+def test_validate_reword_rules():
+    template = "Order {order_after} for {item}."
+    assert validate_reword("We suggest {order_after} for {item}.", template) == []
+    assert validate_reword("We suggest {order_after}.", template)                 # missing placeholder
+    assert validate_reword("We suggest {order_after} for {item}, 2 more.", template)   # own digits
+    assert validate_reword("This saves money: {order_after} {item}.", template)   # banned word
+
+
+# ---------------------------------------------------------------------------
+# engine guards
+# ---------------------------------------------------------------------------
+
+def test_slice_with_two_stores_rejected(all_orders):
+    with pytest.raises(WhatIfError):
+        run_scenario(all_orders, Scenario(policy={"perishable": "q90"}))
+
+
+def test_tampered_order_qty_detected(orders):
+    tampered = orders.copy()
+    tampered.loc[0, "order_qty"] += 5
+    a = ask("Use the high demand estimate for perishable products", tampered)
+    assert a.status == "error" and "reproduced" in a.message
+
+
+def test_saved_policy_read_from_rule_used(orders):
+    assert saved_policy(orders) == POLICY
+    mixed = orders.copy()
+    mixed.loc[mixed["perishable"] == 1, "rule_used"] = ["perishable_q50", "perishable_q90"] * 4 + ["perishable_q50"]
+    with pytest.raises(WhatIfError):
+        saved_policy(mixed)
+
+
+def test_engine_rejects_negative_stock(orders):
+    eggs = item_of(orders, "EGGS")
+    change = StockChange("remove", 1.0, (eggs,), "item", "EGGS")
+    with pytest.raises(WhatIfError):
+        run_scenario(orders, Scenario(stock=change))
+
+
+# ---------------------------------------------------------------------------
+# "which item?" clarification answered by picking an item
+# ---------------------------------------------------------------------------
+
+def test_pick_item_after_clarification(orders):
+    first = ask("What if I increase my stock of dairy from 2 to 20?", orders)
+    assert first.status == "clarify" and len(first.interpretation.choices) == 2
+    item = first.interpretation.choices[1]
+    second = __import__("src.whatif.simulator", fromlist=["ask_for_item"]).ask_for_item(
+        first.interpretation, item, orders)
+    assert second.status == "ok" and second.simulation.affected == [item]
+    assert row(second, item)["stock_after"] == 20
+    assert any("2" in n and "saved" in n for n in second.notes)     # stated current value checked again
+
+
+def test_pick_item_not_in_choices_is_refused(orders):
+    from src.whatif.simulator import ask_for_item
+    first = ask("What if I had 20 units of dairy?", orders)
+    assert ask_for_item(first.interpretation, 123, orders).status == "clarify"
+
+
+def test_unknown_product_lists_groups(orders):
+    a = ask("What if I had 20 units of caviar?", orders)
+    assert a.status == "clarify" and "EGGS" in a.message
+
+
+def test_rules_pass_the_labelled_question_set():
+    from src.whatif.check_llm import run_check
+    result = run_check(llm=None)
+    assert result["match"].all(), result.loc[~result["match"], ["question", "got", "understood"]].to_string()

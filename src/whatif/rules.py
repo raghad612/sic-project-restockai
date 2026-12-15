@@ -1,0 +1,202 @@
+"""Rule-based parser: the fallback when no LLM is available or the LLM answer is invalid.
+
+It produces the same RAW dictionary as the LLM (see schema.py) and is checked by the same
+validate_raw(). It understands short, common phrasings only; anything else becomes "unclear".
+"""
+import re
+
+from src.whatif.schema import family_key
+
+# words that point to scenarios outside Level 1 (forecast, price and promotion changes)
+UNSUPPORTED_PATTERNS = [
+    (r"\b(price|prices|pricing|discount\w*|cheaper|expensive|promo|promos|promotion\w*|on sale)\b",
+     "Price, discount and promotion scenarios are not supported."),
+    (r"\b(demand|sales|forecast\w*)\b(?!\s+estimate)(?:\s+\w+){0,3}?\s+(double\w*|tripl\w*|increas\w*|decreas\w*|drop\w*|go(es)?\s+up|go(es)?\s+down|"
+     r"ris\w*|fall\w*|grow\w*|change\w*|spike\w*)",
+     "Changing the demand forecast is not supported: forecasts stay fixed."),
+    (r"\b(double|triple|increase|raise|decrease|reduce|lower|change)\s+(the\s+)?(demand|forecast\w*|q10|q50|q90)\b",
+     "Changing the demand forecast is not supported: forecasts stay fixed."),
+    (r"\b(retrain\w*|new model|weather|holiday\w*|competitor\w*)\b",
+     "Only stock and ordering-basis changes can be simulated."),
+]
+
+# everyday words -> family name (only used if that family exists in the current slice)
+SYNONYMS = {
+    "egg": "EGGS", "milk": "DAIRY", "cheese": "DAIRY", "yogurt": "DAIRY", "yoghurt": "DAIRY",
+    "butter": "DAIRY", "bread": "BREAD/BAKERY", "bakery": "BREAD/BAKERY", "chicken": "POULTRY",
+    "meat": "MEATS", "beef": "MEATS", "fruit": "PRODUCE", "vegetable": "PRODUCE", "veg": "PRODUCE",
+    "drink": "BEVERAGES", "soda": "BEVERAGES", "juice": "BEVERAGES", "water": "BEVERAGES",
+    "fish": "SEAFOOD", "seafood": "SEAFOOD", "detergent": "CLEANING", "soap": "CLEANING",
+    "deli": "DELI", "frozen": "FROZEN FOODS", "grocery": "GROCERY I", "groceries": "GROCERY I",
+    "wine": "LIQUOR,WINE,BEER", "beer": "LIQUOR,WINE,BEER", "liquor": "LIQUOR,WINE,BEER",
+    "alcohol": "LIQUOR,WINE,BEER", "shampoo": "PERSONAL CARE", "toothpaste": "PERSONAL CARE",
+    "prepared": "PREPARED FOODS", "meal": "PREPARED FOODS", "cleaner": "HOME CARE",
+}
+
+ZERO_PATTERNS = [
+    r"\bzero\s+(stock|inventory|units)\b", r"\bno\s+(stock|inventory)\b", r"\bout of stock\b",
+    r"\b(empty|nothing in stock|nothing on hand)\b", r"\bwith\s+zero\b", r"\bwith\s+0\b",
+    r"\bstock\s+(is\s+|of\s+)?(zero|0)\b", r"\b(zero|0)\s+(stock|units)\b",
+]
+
+LEVEL_WORDS = {
+    "low": r"\b(low|lower|lowest|minimum|q10|pessimistic)\b",
+    "expected": r"\b(expected|middle|median|average|central|q50|normal)\b",
+    "high": r"\b(high|higher|highest|maximum|upper|q90|safe|safer)\b",
+}
+POLICY_WORDS = r"\b(policy|policies|strategy|strategies|basis|estimate|rule|rules)\b"
+
+NUMBER = r"(\d+(?:\.\d+)?)"
+
+
+def words(text):
+    return re.findall(r"[a-z]+", text)
+
+
+def singular(word):
+    if word.endswith("ies") and len(word) > 4:
+        return word[:-3] + "y"
+    if word.endswith("s") and not word.endswith("ss") and len(word) > 3:
+        return word[:-1]
+    return word
+
+
+def find_item(text, item_ids):
+    """An item number named in the question, or None. 'item 103665' or a bare number that is an item."""
+    match = re.search(r"\bitem\s*(?:number|no\.?|nbr|#)?\s*#?\s*(\d+)\b", text)
+    if match:
+        return int(match.group(1))
+    for number in re.findall(r"\b\d{4,}\b", text):
+        if int(number) in item_ids:
+            return int(number)
+    return None
+
+
+def find_family(text, families):
+    """(family, note) named in the question, matched against the families of this slice."""
+    known = {family_key(f) for f in families}
+    # 1. full family name in the text ("bread/bakery", "personal care", "grocery i")
+    for fam in sorted(known, key=len, reverse=True):
+        if re.search(r"(?<![a-z])" + re.escape(fam.lower()) + r"(?![a-z])", text):
+            return fam, None
+    # 2. single words: a part of a family name, or a synonym
+    for word in words(text):
+        base = singular(word)
+        for fam in sorted(known):
+            parts = [singular(p) for p in re.split(r"[ /,]+", fam.lower()) if p]
+            if base in parts and base not in ("i", "ii", "and", "care", "food", "foods", "supply", "supplies", "home", "personal"):
+                return fam, None
+        if base in SYNONYMS and SYNONYMS[base] in known:
+            fam = SYNONYMS[base]
+            return fam, f"Interpreted '{word}' as the product group {fam}."
+    return None, None
+
+
+def numbers_without(text, exclude):
+    """Numbers in the text, except the item number."""
+    out = []
+    for n in re.findall(NUMBER, text):
+        if exclude is not None and n == str(exclude):
+            continue
+        out.append(float(n))
+    return out
+
+
+def parse_policy(text):
+    """policy_change dict, "unclear", or None if the question is not about the ordering basis."""
+    has_policy_word = re.search(POLICY_WORDS, text) is not None
+    levels = [lvl for lvl, pat in LEVEL_WORDS.items() if re.search(pat, text)]
+    action_words = r"\b(order|ordering|use|using|based on|switch\w*|change\w*|move|go)\b"
+    if not has_policy_word and not (levels and re.search(action_words, text)):
+        return None
+    if len(levels) != 1:
+        # "change from expected to high": take the level after "to"
+        to_match = re.search(r"\bto\s+(?:the\s+)?(\w+)", text)
+        to_level = None
+        if to_match:
+            for lvl, pat in LEVEL_WORDS.items():
+                if re.fullmatch(pat.replace(r"\b", ""), to_match.group(1)):
+                    to_level = lvl
+        if to_level is None:
+            return "unclear"
+        levels = [to_level]
+    level = levels[0]
+
+    non = re.search(r"\b(non[\s-]?perishables?|other products|everything else|dry goods|shelf[\s-]stable)\b", text)
+    text_without_non = re.sub(r"\bnon[\s-]?perishables?\b", " ", text)
+    per = re.search(r"\bperishables?\b", text_without_non)
+    if per and not non:
+        return {"perishable": level, "nonperishable": None}
+    if non and not per:
+        return {"perishable": None, "nonperishable": level}
+    return {"perishable": level, "nonperishable": level}      # both, or "all products"
+
+
+def parse_stock(text, orders):
+    """stock_change dict, "unclear", or None if the question is not about stock."""
+    item_ids = {int(i) for i in orders["item_nbr"]}
+    item = find_item(text, item_ids)
+    family, note = find_family(text, orders["family"].unique())
+    is_zero = any(re.search(p, text) for p in ZERO_PATTERNS)
+    stock_words = re.search(r"\b(stock|inventory|on hand|available|units|unit|kg|have|had|in store)\b", text)
+    numbers = numbers_without(text, item)
+
+    if not (stock_words or is_zero or (numbers and (item or family))):
+        return None, note
+
+    target = "item" if item is not None else ("family" if family else "all")
+    base = {"target": target, "item_nbr": item, "family": family, "stated_current": None}
+
+    from_to = re.search(r"\bfrom\s+" + NUMBER + r"\s*(?:units?|kg)?\s+to\s+" + NUMBER, text)
+    if from_to:
+        return {**base, "action": "set", "amount": float(from_to.group(2)),
+                "stated_current": float(from_to.group(1))}, note
+
+    add = re.search(r"\b(?:add|plus|extra|another|increase\w*\s+(?:\w+\s+){0,4}by|receive\w*|get)\s+" + NUMBER, text) \
+        or re.search(NUMBER + r"\s*(?:units?|kg)?\s+more\b", text)
+    remove = re.search(r"\b(?:remove|lose|lost|minus|decrease\w*\s+(?:\w+\s+){0,4}by|reduce\w*\s+(?:\w+\s+){0,4}by|"
+                       r"sell\w*|spoil\w*|throw\w*\s+away)\s+" + NUMBER, text) \
+        or re.search(NUMBER + r"\s*(?:units?|kg)?\s+(?:fewer|less)\b", text)
+    to_value = re.search(r"\b(?:to|have|had|with|of|at|is|be|start\w*\s+with)\s+" + NUMBER, text) \
+        or re.search(NUMBER + r"\s*(?:units?|kg)?\s+(?:available|on hand|in stock|left)\b", text)
+
+    if remove and not to_value:
+        return {**base, "action": "remove", "amount": float(remove.group(1))}, note
+    if add and not re.search(r"\bto\s+" + NUMBER, text):
+        return {**base, "action": "add", "amount": float(add.group(1))}, note
+    if to_value:
+        return {**base, "action": "set", "amount": float(to_value.group(1))}, note
+    if is_zero:
+        return {**base, "action": "set", "amount": 0.0}, note
+    if len(numbers) == 1:
+        return {**base, "action": "set", "amount": numbers[0]}, note
+    return "unclear", note
+
+
+def parse(question, orders):
+    """Question -> (RAW dict, notes). notes are plain-English remarks to show as warnings."""
+    text = " " + str(question).lower().strip() + " "
+    text = text.replace("non perishable", "non-perishable")
+    notes = []
+
+    for pattern, reason in UNSUPPORTED_PATTERNS:
+        if re.search(pattern, text):
+            return {"intent": "unsupported", "stock_change": None, "policy_change": None,
+                    "reason": reason}, notes
+
+    policy = parse_policy(text)
+    # a pure policy question can contain no stock: do not read "expected" numbers as stock
+    stock, note = (None, None)
+    if not (isinstance(policy, dict) and not re.search(r"\b(stock|inventory|units|on hand)\b", text)):
+        stock, note = parse_stock(text, orders)
+    if note:
+        notes.append(note)
+
+    if policy == "unclear" or stock == "unclear":
+        reason = ("Which ordering basis do you want: low, expected or high demand estimate?"
+                  if policy == "unclear" else "I could not tell what the new stock should be.")
+        return {"intent": "unclear", "stock_change": None, "policy_change": None, "reason": reason}, notes
+    if policy is None and stock is None:
+        return {"intent": "unclear", "stock_change": None, "policy_change": None,
+                "reason": "I could not find a stock or ordering-basis change in the question."}, notes
+    return {"intent": "whatif", "stock_change": stock, "policy_change": policy, "reason": ""}, notes

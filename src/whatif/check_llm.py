@@ -1,0 +1,63 @@
+"""Small labelled question set to check how well a parser (LLM or rules) understands questions.
+
+Uses the SAMPLE orders (store 11, first date) so the expected answers are fixed.
+    from src.whatif.check_llm import run_check
+    run_check(llm=None)          # rules only
+    run_check(llm=my_llm)        # an LLM backend
+Each row: the question, the expected status, the expected scenario summary, what was understood,
+whether it matched, and whether the LLM answer was used or the rules took over.
+"""
+import pandas as pd
+
+from src.whatif.simulator import ask, make_sample_orders
+
+# (question, expected status, expected "understood" text or None)
+CASES = [
+    ("What if I increase my current stock of eggs from 10 to 30 units?", "ok",
+     "Set stock of item 100000 (EGGS) to 30."),
+    ("What if I start tomorrow with zero stock?", "ok", "Set stock of every product to 0."),
+    ("What if I change the inventory policy?", "clarify", None),
+    ("How would my recommended order change if I had 20 units available?", "clarify", None),
+    ("What if item 100100 had 20 units available?", "ok", "Set stock of item 100100 (DAIRY) to 20."),
+    ("What if I had 20 units of dairy?", "clarify", None),
+    ("Use the high demand estimate for perishable products", "ok",
+     "Order perishable products against the high demand estimate."),
+    ("What if non-perishable products use the expected estimate?", "ok",
+     "Order other (non-perishable) products against the expected demand estimate."),
+    ("add 5 units of eggs", "ok", "Add 5 to the stock of item 100000 (EGGS)."),
+    ("What if I had 5 more eggs", "ok", "Add 5 to the stock of item 100000 (EGGS)."),
+    ("what if bread/bakery has zero stock", "ok", "Set stock of all 2 products in BREAD/BAKERY to 0."),
+    ("switch from expected to high for perishables", "ok",
+     "Order perishable products against the high demand estimate."),
+    ("What if milk is 20% cheaper?", "unsupported", None),
+    ("What if demand for bread doubles?", "unsupported", None),
+    ("What if I run a promotion on beverages?", "unsupported", None),
+    ("hello", "clarify", None),
+]
+
+
+def sample_slice():
+    orders = make_sample_orders()
+    first = orders["date"].min()
+    return orders[(orders["date"] == first) & (orders["store_nbr"] == 11)].reset_index(drop=True)
+
+
+def run_check(llm=None, orders=None):
+    orders = sample_slice() if orders is None else orders
+    rows = []
+    for question, want_status, want_text in CASES:
+        answer = ask(question, orders, llm)
+        source = answer.interpretation.source if answer.interpretation else "-"
+        matched = answer.status == want_status and (want_text is None or answer.understood == want_text)
+        rows.append({"question": question, "expected": want_status, "got": answer.status,
+                     "understood": answer.understood or answer.message[:80], "match": matched,
+                     "read_by": source,
+                     "llm_fallback": bool(answer.interpretation and answer.interpretation.llm_error)})
+    return pd.DataFrame(rows)
+
+
+if __name__ == "__main__":
+    result = run_check()
+    pd.set_option("display.width", 200, "display.max_colwidth", 70)
+    print(result)
+    print(f"\nmatched {int(result['match'].sum())} of {len(result)}")

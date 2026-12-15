@@ -1,0 +1,8 @@
+# Extra packages for the optional What-If simulator (src/whatif) only.
+# The main requirements.txt is unchanged. The core simulator needs nothing beyond it;
+# the page and demo need streamlit (already in the T20 branch).
+streamlit==1.68.0
+# Optional, only for RESTOCK_WHATIF_LLM=transformers (Colab already has torch):
+# transformers
+# accelerate
+# Optional, for RESTOCK_WHATIF_LLM=ollama: install Ollama from https://ollama.com (no pip package needed)
