@@ -19,7 +19,7 @@ Rejected: prices, discounts, promotions, demand or forecast changes, weather, ho
 - **Read-only use of project code:** `src.decision.recommend_orders` and the column lists, plus `src.evaluate.unit_type`.
 - **No writes:** no Drive, model, parquet or config files are written; the orders table passed in is never modified (checked on every call).
 - **Failure-safe:** a missing, unreachable or broken LLM falls back to the rules and template with a note on screen (tested with no Ollama server and with transformers not installed); a bad saved table gives a message, not a crash. The T20 hookup is off by default (see below).
-- `python -m pytest tests/ -q`: 152 passed on this branch (79 existing T19 + 73 new). Also run on a copy of `zahraa/t20-app` with these files added: T20 tests, T19 tests and the new tests all pass together.
+- `python -m pytest tests/ -q`: 154 passed on this branch (79 existing T19 + 75 new). Also run on a copy of `zahraa/t20-app` with these files added: T20 tests, T19 tests and the new tests all pass together.
 
 ## Files
 | File | Purpose |
@@ -34,7 +34,7 @@ Rejected: prices, discounts, promotions, demand or forecast changes, weather, ho
 | `src/whatif/page.py` | Streamlit panel `render(orders)` |
 | `src/whatif/demo_app.py` | Standalone demo app (no T20 needed) |
 | `src/whatif/check_llm.py` | 22 labelled questions to compare rules vs an LLM |
-| `tests/test_whatif.py` | 73 tests, no network, fake LLMs (incl. the Colab failure cases and LLM-first safety) |
+| `tests/test_whatif.py` | 75 tests, no network, fake LLMs (incl. the Colab failure cases and LLM-first safety) |
 | `notebooks/11_whatif_llm_nour.ipynb` | Colab: rules vs LLM-first, real data, and the app with the LLM via a public link (outputs cleared, no writes) |
 | `requirements-whatif.txt` | Extra packages for this feature only |
 | `notes/whatif_t20_integration.patch` | Optional T20 hookup, NOT applied |
@@ -56,7 +56,7 @@ Rejected: prices, discounts, promotions, demand or forecast changes, weather, ho
 - **Validation:** finite, ≥ 0 and ≤ 100,000; the item must exist for this store/date; the group must exist; one value is never copied to several items (asks "which item?" and offers a picker); a remove that would make stock negative is not clipped but asked about; the stated current stock is compared with the saved stock and a note is shown.
 - **Forecasts unchanged:** q10/q50/q90 checked identical in the saved, original and simulated tables.
 - **Reproducible original:** the original is recomputed with `recommend_orders` and must equal the saved `order_qty`, otherwise the comparison is refused.
-- **Explanation:** the LLM writes it from the fact template. Required: the key placeholders (item, original order, new order; or the summary counts), no unknown placeholders, no own digits, no banned claim words (savings, waste, cost, profit, guarantee...), direction words about the order that match the real change (no "the order rises" for a drop), at most 90 words. Otherwise the template is used. Every explanation ends with "Simulated ... not a measured result".
+- **Explanation:** the LLM writes it from the fact template. Required: the key placeholders (item, original order, new order; for several products any 2 of the given counts), no unknown placeholders, no own digits, no banned claim words (savings, waste, cost, profit, guarantee...), direction words about the order that match the real change (no "the order rises" for a drop), at most 90 words. Otherwise the template is used. Every explanation ends with "Simulated ... not a measured result".
 
 ## Optional T20 hookup (for Fatima and Zahraa to decide)
 `notes/whatif_t20_integration.patch` adds a third page "Ask What-If" to `app/streamlit_app.py` (22 lines). It is shown only when `RESTOCK_WHATIF_PAGE=1`; if `src/whatif` is missing or fails to import, the page is hidden; if it fails while running, an error box is shown and the other pages keep working. Tested on a copy of `zahraa/t20-app`: app starts with the flag on and off, the page renders and simulates, all tests pass. Apply only after T20 is merged: `git apply notes/whatif_t20_integration.patch`.
@@ -93,4 +93,14 @@ Rejected: prices, discounts, promotions, demand or forecast changes, weather, ho
 
 **Change (commit 5): LLM-first (GenAI primary).** Every question goes to the LLM, with the rules as backstop (see Safety rules); the LLM writes the explanation with only the key placeholders required plus a direction check; default model Qwen2.5-3B-Instruct (7B in 4-bit optional); more few-shot examples for the Run 1 failures; notebook 11 measures how often the LLM read the question and wrote the explanation, runs on real data and can start the app with the LLM.
 - Tests: 152 pass. Rules only: 22 of 22. Four bad fake LLMs (invented policy, invented stock change, "unsupported", garbage), LLM-first: 22 of 22 each.
-- Run 4 on Colab (real model, LLM-first): _ (fill in: summary lines of sections 2 and 4, model name).
+- **Run 4 on Colab (Dec 15, T4, Qwen/Qwen2.5-3B-Instruct, LLM-first, commit 0134091):**
+  - Rules only: 22 of 22. LLM-first: **22 of 22; question read by the LLM 13 of 22; explanation written by the LLM 3 of 12.**
+  - The LLM read all valid stock and policy questions, including free wording ("Suppose a delivery just came in and item 100101 now has 15 on the shelf", "Could fresh products be ordered against the high estimate instead?").
+  - The rules answered the unclear and unsupported ones (prices, promotions, forecast changes, "hello"); the LLM never ran a scenario for them.
+  - Grounding blocked one invented value ("a couple dozen" → amount 20 not in the question); the app asked instead.
+  - Real data (store 11, 2017-07-31): the LLM read "item 208384 already has thirty units on the shelf" and wrote the explanation; "eggs from 10 to 30" asked which of the 3 EGGS items.
+  - Example LLM explanation: "The stock of 100101 has increased from 0 to 15, so we need to order less to meet the demand forecast. Previously, the suggested order was 9 units, but now it drops to 0 units, as the current stock covers the estimate better." (all numbers inserted by Python).
+  - Multi-product explanations were rejected (missing {n_changed}); the template was used.
+
+**Change (commit 6):** multi-product explanations need any 2 of the given numbers instead of two fixed ones, plus a direction check when every changed order goes the same way. Tests: 154 pass.
+- Run 5 on Colab: _ (fill in the LLM-first summary line).

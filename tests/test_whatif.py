@@ -500,3 +500,24 @@ def test_rules_pass_the_labelled_question_set():
     from src.whatif.check_llm import run_check
     result = run_check(llm=None)
     assert result["match"].all(), result.loc[~result["match"], ["question", "got", "understood"]].to_string()
+
+
+def test_summary_explanation_any_two_counts(orders):
+    # Colab Run 4: Qwen 3B left out {n_changed}; any two of the given numbers are enough now
+    def fn(system, user):
+        if "Q:" in user:
+            return json.dumps({"intent": "whatif", "stock_change": None,
+                               "policy_change": {"perishable": "high", "nonperishable": None}, "reason": ""})
+        return "Ordering fresh products against the high estimate lifts the unit total from {count_before} to {count_after}."
+    a = ask("Use the high demand estimate for perishable products", orders, CallableLLM(fn))
+    assert a.explanation_source == "llm"
+
+
+def test_summary_explanation_wrong_direction_rejected(orders):
+    def fn(system, user):
+        if "Q:" in user:
+            return json.dumps({"intent": "whatif", "stock_change": None,
+                               "policy_change": {"perishable": "high", "nonperishable": None}, "reason": ""})
+        return "Each order drops: totals go from {count_before} to {count_after}."
+    a = ask("Use the high demand estimate for perishable products", orders, CallableLLM(fn))
+    assert a.explanation_source == "template"          # every changed order goes UP here

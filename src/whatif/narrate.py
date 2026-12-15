@@ -24,7 +24,8 @@ BANNED = ["save", "saves", "saving", "savings", "waste", "profit", "loss", "guar
           "will sell", "certainly", "definitely", "accurate", "accuracy", "never sell",
           "revenue", "cost", "costs", "price", "promotion"]
 REQUIRED_SINGLE = ["item", "order_before", "order_after"]
-REQUIRED_SUMMARY = ["n_changed", "n_order_changed"]
+REQUIRED_SUMMARY = []          # several products: any MIN_SUMMARY_PLACEHOLDERS of the counts/totals
+MIN_SUMMARY_PLACEHOLDERS = 2
 # direction words about the ORDER only ("the order drops", "a higher order"), not about stock
 UP_WORDS = (r"\border\w*\s+(?:\w+\s+){0,3}?(?:increase\w*|rise\w*|rose|grow\w*|goes up|go up|climb\w*|jump\w*)\b"
             r"|\b(?:higher|larger|bigger|increased)\s+(?:suggested\s+)?order")
@@ -118,10 +119,11 @@ def fill(template, values):
     return template.format(**values)
 
 
-def validate_reword(text, template, required=None, direction=None):
+def validate_reword(text, template, required=None, direction=None, min_placeholders=0):
     """Problems with an LLM explanation (empty list = accepted).
     required: placeholders that must appear (default: all placeholders of the template).
-    direction: "up", "down" or "same" for one product; checked against the direction words."""
+    direction: "up", "down" or "same"; checked against direction words about the order.
+    min_placeholders: at least this many different placeholders must appear."""
     problems = []
     if not isinstance(text, str) or not text.strip():
         return ["empty answer"]
@@ -134,6 +136,8 @@ def validate_reword(text, template, required=None, direction=None):
         problems.append(f"missing placeholders: {missing}")
     if unknown:
         problems.append(f"unknown placeholders: {unknown}")
+    if len(found & allowed) < min_placeholders:
+        problems.append(f"uses fewer than {min_placeholders} of the given numbers")
     rest = PLACEHOLDER_RE.sub(" ", text)
     if "{" in rest or "}" in rest:
         problems.append("stray brace")
@@ -162,6 +166,7 @@ DIRECTION_TEXT = {
     "up": "The suggested order goes UP. Do not say it drops, decreases or gets lower.",
     "down": "The suggested order goes DOWN. Do not say it rises, increases or gets higher.",
     "same": "The suggested order does NOT change. Do not say it rises or drops.",
+    # several products: "up" / "down" above also apply (every changed order goes that way)
     None: "Describe the totals exactly as given; do not say anything rises or drops beyond them.",
 }
 
@@ -177,18 +182,24 @@ def explain(simulation, llm=None):
     if len(affected) == 1:
         row = comparison[comparison["item_nbr"] == affected[0]].iloc[0]
         template, values = single_item_template(row)
-        required, direction = REQUIRED_SINGLE, direction_of(row)
+        required, direction, minimum = REQUIRED_SINGLE, direction_of(row), 0
     else:
         template, values = summary_template(comparison, affected, totals(comparison, affected))
-        required, direction = REQUIRED_SUMMARY, None
+        n_up, n_down = int(values["n_up"]), int(values["n_down"])
+        # all changed orders go one way -> the text may not claim the other way
+        direction = "up" if n_up and not n_down else "down" if n_down and not n_up else \
+            "same" if not n_up and not n_down else None
+        required, minimum = REQUIRED_SUMMARY, MIN_SUMMARY_PLACEHOLDERS
 
     text, source, note = template, "template", None
     if llm is not None:
-        system = REWORD_SYSTEM.replace("{required}", ", ".join("{" + p + "}" for p in required)) \
+        must = (", ".join("{" + p + "}" for p in required) if required
+                else f"at least {MIN_SUMMARY_PLACEHOLDERS} of the placeholders")
+        system = REWORD_SYSTEM.replace("{required}", must) \
                               .replace("{direction}", DIRECTION_TEXT[direction])
         try:
             answer = llm.generate(system, "Facts:\n" + template).strip().strip('"')
-            problems = validate_reword(answer, template, required, direction)
+            problems = validate_reword(answer, template, required, direction, minimum)
             if problems:
                 note = "LLM wording rejected (" + "; ".join(problems) + "); template used."
             else:
