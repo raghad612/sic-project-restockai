@@ -522,3 +522,153 @@ def test_summary_explanation_wrong_direction_rejected(orders):
         return "Each order drops: totals go from {count_before} to {count_after}."
     a = ask("Use the high demand estimate for perishable products", orders, CallableLLM(fn))
     assert a.explanation_source == "template"          # every changed order goes UP here
+
+
+# ---------------------------------------------------------------------------
+# product-group words (Raghad, PR #52): ambiguous words ask, never guess
+# ---------------------------------------------------------------------------
+
+def test_taxonomy_has_33_families_including_our_15():
+    from src.whatif.rules import FAVORITA_FAMILIES
+    ours = {"BEVERAGES", "BREAD/BAKERY", "CLEANING", "DAIRY", "DELI", "EGGS", "FROZEN FOODS", "GROCERY I",
+            "HOME CARE", "LIQUOR,WINE,BEER", "MEATS", "PERSONAL CARE", "POULTRY", "PREPARED FOODS", "PRODUCE"}
+    assert len(set(FAVORITA_FAMILIES)) == 33 and ours <= set(FAVORITA_FAMILIES)
+
+
+@pytest.mark.parametrize("question, options", [
+    ("What if I had 20 units of groceries?", ["GROCERY I", "GROCERY II"]),
+    ("what if cleaner stock is 5", ["CLEANING", "HOME CARE"]),
+    ("what if detergent stock is 5", ["CLEANING", "HOME CARE"]),
+    ("What if I had 4 cheese", ["DAIRY", "DELI"]),
+    ("what if I had 5 eggs and 5 milk", ["DAIRY", "EGGS"]),
+])
+def test_ambiguous_product_words_ask(orders, question, options):
+    a = ask(question, orders)
+    assert a.status == "clarify" and a.simulation is None
+    assert all(o in a.message for o in options)
+
+
+@pytest.mark.parametrize("question, family", [
+    ("What if I had 30 units of grocery I?", "GROCERY I"),
+    ("what if frozen foods has zero stock", "FROZEN FOODS"),
+    ("what if bread/bakery has zero stock", "BREAD/BAKERY"),
+    ("what if milk has zero stock", "DAIRY"),
+])
+def test_exact_or_single_meaning_words_are_used(orders, question, family):
+    from src.whatif.rules import find_family
+    named, _, candidates, _ = find_family(" " + question.lower() + " ")
+    assert named == family and candidates == []
+
+
+def test_family_not_in_store_is_named_not_swapped(orders):
+    a = ask("what if I had 10 units of home care", orders)          # HOME CARE is not in this sample slice
+    assert a.status == "clarify" and "no product group 'HOME CARE'" in a.message
+
+
+def test_llm_cannot_resolve_an_ambiguous_word(orders):
+    # the LLM picks GROCERY I for "groceries": rejected, the app asks instead
+    a = ask("What if I had 20 units of groceries?", orders,
+            fake_llm(stock_raw("set", 20, "family", family="GROCERY I")))
+    assert a.status == "clarify" and "several product groups" in a.interpretation.llm_error
+
+
+# ---------------------------------------------------------------------------
+# hosted API (Groq / OpenAI-compatible): local stand-in server, no key, no internet
+# ---------------------------------------------------------------------------
+
+def start_stub_server(handler_fn):
+    """A local HTTP server; handler_fn(body_dict) -> (status, response_dict). Returns (url, calls, stop)."""
+    import http.server
+    import threading
+    calls = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            calls.append({"path": self.path, "auth": self.headers.get("Authorization"), "body": body})
+            status, reply = handler_fn(body)
+            data = json.dumps(reply).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return f"http://127.0.0.1:{server.server_address[1]}", calls, server.shutdown
+
+
+def chat_reply(text):
+    return {"choices": [{"message": {"content": text}}]}
+
+
+def test_api_backend_reads_question_and_caches(orders):
+    from src.whatif.llm import OpenAICompatibleLLM
+    reading = stock_raw("set", 12, "family", family="EGGS")
+
+    def handler(body):
+        user = body["messages"][1]["content"]
+        return 200, chat_reply(json.dumps(reading) if "Q:" in user else
+                               "Item {item}: order {order_before} becomes {order_after}.")
+    url, calls, stop = start_stub_server(handler)
+    try:
+        llm = OpenAICompatibleLLM(url, "test-key", "test-model", name="stub")
+        a = ask("What if I had 12 eggs in stock?", orders, llm)
+        assert a.status == "ok" and a.interpretation.source == "llm" and a.explanation_source == "llm"
+        assert calls[0]["path"] == "/chat/completions" and calls[0]["auth"] == "Bearer test-key"
+        n = len(calls)
+        ask("What if I had 12 eggs in stock?", orders, llm)          # same question again
+        assert len(calls) == n                                          # answered from the cache
+        assert len(a.sent_to_llm) == 2                                  # reading + explanation
+    finally:
+        stop()
+
+
+@pytest.mark.parametrize("status", [401, 429, 500])
+def test_api_errors_fall_back_to_rules(orders, status):
+    from src.whatif.llm import OpenAICompatibleLLM
+    url, calls, stop = start_stub_server(lambda body: (status, {"error": "no"}))
+    try:
+        a = ask("What if I had 12 eggs in stock?", orders, OpenAICompatibleLLM(url, "k", "m", name="stub"))
+        assert a.status == "ok" and a.interpretation.source == "rules" and a.explanation_source == "template"
+        assert f"HTTP {status}" in a.interpretation.llm_error
+    finally:
+        stop()
+
+
+def test_groq_without_key_is_an_llm_error(monkeypatch):
+    monkeypatch.setenv("RESTOCK_WHATIF_LLM", "groq")
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    with pytest.raises(LLMError, match="no API key"):
+        llm_module.from_env()
+
+
+from src.whatif.interpret import EXAMPLES as _EXAMPLES, SYSTEM_PROMPT as _SYSTEM_PROMPT  # noqa: E402
+from src.whatif.narrate import REWORD_SYSTEM as _REWORD_SYSTEM  # noqa: E402
+SYSTEM_PROMPT_AND_EXAMPLES = _SYSTEM_PROMPT + json.dumps(_EXAMPLES) + _REWORD_SYSTEM
+
+
+def test_only_question_and_names_are_sent(orders):
+    """What leaves the machine: the question, product-group names and item numbers, prompt rules and
+    the explanation template with placeholders. No forecasts, stock, orders or sales."""
+    def fn(system, user):
+        if "Q:" in user:
+            return json.dumps(stock_raw("set", 30, "family", family="EGGS"))
+        return "Item {item}: order {order_before} becomes {order_after}."
+    a = ask("What if I had 30 eggs?", orders, CallableLLM(fn))
+    sent = " ".join(m["system"] + " " + m["user"] for m in a.sent_to_llm)
+    import re
+    without_placeholders = re.sub(r"\{[a-z0-9_]+\}", " ", sent)          # "{q50}" is a name, not a number
+    numbers_sent = set(re.findall(r"(?<![\d.])\d+(?:\.\d+)?(?![\d.])", without_placeholders))
+    # every number that was sent: item numbers of this slice, or numbers from the question and the
+    # prompt's fixed examples. None of them is a forecast value (all sample forecasts have decimals).
+    allowed = {str(i) for i in orders["item_nbr"]} | {"30"} | set(re.findall(r"\d+", SYSTEM_PROMPT_AND_EXAMPLES))
+    assert numbers_sent <= allowed, sorted(numbers_sent - allowed)
+    for column in ("q10", "q50", "q90"):
+        for value in orders[column]:
+            assert f"{value:.1f}" not in numbers_sent and f"{value:.2f}" not in numbers_sent
+    assert "{order_after}" in sent and "{q50}" in sent              # placeholders, not values

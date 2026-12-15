@@ -35,8 +35,23 @@ def load_llm(backend, model):
         return None, f"{type(exc).__name__}: {exc}"
 
 
+def apply_streamlit_secrets():
+    """Copy the What-If settings from Streamlit secrets (.streamlit/secrets.toml locally, or the
+    app's Secrets on Streamlit Community Cloud) into the environment, unless already set.
+    The API key is never written to the repository or shown on the page."""
+    import os
+    try:
+        secrets = st.secrets
+        for key in llm_module.SECRET_KEYS:
+            if key in secrets and not os.environ.get(key):
+                os.environ[key] = str(secrets[key])
+    except Exception:           # no secrets file: nothing to copy
+        pass
+
+
 def current_llm():
     import os
+    apply_streamlit_secrets()
     backend = os.environ.get(llm_module.BACKEND_ENV, "none")
     model = os.environ.get(llm_module.MODEL_ENV, "")
     return load_llm(backend, model)
@@ -136,6 +151,11 @@ def show_answer(answer, llm_name, orders=None, llm=None, key="askwi"):
                     "- q10, q50 and q90 were checked to be identical before and after.")
         st.markdown("**Scenario as read** (" + ("language model" if source == "llm" else "built-in rules") + "):")
         st.code(json.dumps(answer.interpretation.raw, indent=2, default=str), language="json")
+        if answer.sent_to_llm:
+            st.markdown(f"**Sent to the language model for this answer** ({len(answer.sent_to_llm)} request(s); "
+                        "no forecasts, sales, stock or order numbers):")
+            for i, item in enumerate(answer.sent_to_llm, 1):
+                st.code(f"[{i}] SYSTEM:\n{item['system']}\n\nUSER:\n{item['user']}", language="text")
         if answer.rejected_explanation:
             st.markdown("**Explanation written by the language model but rejected by the checks** "
                         "(placeholders such as {order_after} are where Python inserts the numbers):")

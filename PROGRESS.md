@@ -6,7 +6,7 @@ Newest first. Each entry: done, decisions, open issues.
 
 **Status:** In review (draft PR #52, branch `nour/whatif-llm`). Not merged.
 
-**Done:** Natural-language What-If simulator for inventory scenarios (owner: Nour). A manager types a question; an open-weight LLM reads it into a fixed JSON scenario; Python checks it (grounding in the question, item/group/number validation); T19 `recommend_orders` recalculates the original and the simulated orders; the page shows both side by side; the LLM writes the explanation and Python inserts every number. New files only: `src/whatif/` (schema, rules, llm, interpret, engine, narrate, simulator, page, demo_app, check_llm), `tests/test_whatif.py`, `notebooks/11_whatif_llm_nour.ipynb` (outputs cleared, no writes), `notes/whatif.md`, `notes/whatif_t20_integration.patch`, `requirements-whatif.txt`, and this entry. `python -m pytest tests/ -q`: 154 passed (79 T19 + 75 new). Tested together with a copy of `zahraa/t20-app`: all T20, T19 and What-If tests pass; the optional page runs in the app with the flag on and off.
+**Done:** Natural-language What-If simulator for inventory scenarios (owner: Nour). A manager types a question; an open-weight LLM reads it into a fixed JSON scenario; Python checks it (grounding in the question, item/group/number validation); T19 `recommend_orders` recalculates the original and the simulated orders; the page shows both side by side; the LLM writes the explanation and Python inserts every number. New files only: `src/whatif/` (schema, rules, llm, interpret, engine, narrate, simulator, page, demo_app, check_llm), `tests/test_whatif.py`, `notebooks/12_whatif_llm_nour.ipynb` (outputs cleared, no writes), `notes/whatif.md`, `notes/whatif_t20_integration.patch`, `requirements-whatif.txt`, and this entry. `python -m pytest tests/ -q`: 172 passed (79 T19 + 93 new). Tested together with a copy of `zahraa/t20-app`: all T20, T19 and What-If tests pass; the optional page runs in the app with the flag on and off.
 
 **Decisions:**
 - (a) Scope Level 1 only: stock on hand (set / add / remove for one item, a product group only when set to zero, or all products only to zero) and the ordering basis (low / expected / high = q10 / q50 / q90) per perishable group. Prices, promotions, forecast changes and retraining are rejected.
@@ -15,11 +15,16 @@ Newest first. Each entry: done, decisions, open issues.
 - (d) One stock value is never copied to several items: the app asks "which item?" and offers a pick list.
 - (e) Free open-weight models only (no paid API): default `Qwen/Qwen2.5-3B-Instruct` via transformers on Colab, optional 4-bit, or Ollama. With no LLM the rules and the template answer every question.
 - (f) LLM explanations need the key placeholders (item, original and new order; for several products any 2 counts), no own digits, no banned claim words, direction words about the order that match the real change, at most 90 words; otherwise the template. A rejected text is shown under Technical details.
-- (g) No existing file edited apart from this entry; independent of T21 (`src/explain.py` is not imported). The T20 hookup is a separate patch (off by default, guarded import and render), to be applied only after T20 merges, by decision of Fatima and Zahraa.
+- (g) No existing file edited apart from this entry and one `.gitignore` line (`.streamlit/secrets.toml`); independent of T21 (`src/explain.py` is not imported). The T20 hookup is a separate patch (off by default, guarded import and render), to be applied only after T20 merges, by decision of Fatima and Zahraa.
+
+- (h) Product-group words (Raghad's review): matched against all 33 Favorita families; a word that fits several families ("grocery", "cleaner", "detergent", "soap", "cheese", "drink", "shampoo") or a question naming two groups asks for clarification instead of choosing; the LLM may not resolve such a word either.
+- (i) Groq free tier as an optional hosted backend (Raghad's review): key only in Streamlit secrets or the environment, rules fallback on any error (missing key, 401, 429, timeout), identical requests cached, every request shown under Technical details. What is sent: the question, product-group names and item numbers, prompt rules and the explanation template with placeholders; no forecasts, sales, stock or order quantities.
+- (j) Notebook renamed from 11 to 12 (notebook 11 is T14).
 
 **Open:**
+- Run notebook 12 sections 2b (family list against `items_v1.parquet`) and 8 (Groq vs rules) on Colab and record the results.
 - Issue to be created (the proposal asked to discuss scope first); then `Closes #N` in PR #52.
-- A free hosted app (Streamlit Community Cloud, Replit) has no GPU and too little memory for the model, so it would run the rules only. Options under discussion: a free hosted LLM API (e.g. Groq or OpenRouter free tier; team decision, key in deployment secrets) or the Colab demo link (notebook section 7, temporary).
+- A free hosted app (Streamlit Community Cloud, Replit) has no GPU and too little memory for a local model; with a Groq key in its secrets it uses Groq, otherwise the rules. The demo will be recorded; test with the free-tier limits in mind before recording.
 - T20 integration after T20 merges.
 - All T19 DEMO assumptions (policy, zero stock, rounding, timing) apply to every simulated result; with DEMO zero stock, "zero stock" scenarios change nothing.
 - The data has item numbers and product groups, not product names.

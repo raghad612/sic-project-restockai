@@ -9,8 +9,18 @@ Backends (chosen with the environment variable RESTOCK_WHATIF_LLM):
   RESTOCK_WHATIF_4BIT=1 loads the model in 4-bit (needs bitsandbytes), e.g. for
   "Qwen/Qwen2.5-7B-Instruct" on a T4.
 
-Any backend error is caught by the caller and the rule parser / template is used instead,
-so a missing or broken LLM never stops the simulator.
+- "groq": Groq's hosted API, free tier (no card; rate-limited). Needs GROQ_API_KEY (Streamlit
+  secrets or environment, never in the repository). Model from RESTOCK_WHATIF_MODEL, default
+  "openai/gpt-oss-20b"; check the free models in the Groq console before recording.
+- "openai_compatible": any OpenAI-style chat API, e.g. OpenRouter: RESTOCK_WHATIF_BASE_URL,
+  RESTOCK_WHATIF_API_KEY and RESTOCK_WHATIF_MODEL.
+
+Any backend error (no key, 401, 429 rate limit, timeout, no network) is caught by the caller and
+the rule parser / template is used instead, so a missing or broken LLM never stops the simulator.
+
+Every backend records what it sends in `.sent` (system and user text), so the app can show
+exactly what left the machine. Hosted backends also cache answers to identical requests, so a
+repeated question (e.g. re-recording the demo) does not spend free-tier requests.
 """
 import json
 import os
@@ -18,6 +28,12 @@ import urllib.error
 import urllib.request
 
 BACKEND_ENV = "RESTOCK_WHATIF_LLM"
+SECRET_KEYS = ("RESTOCK_WHATIF_LLM", "RESTOCK_WHATIF_MODEL", "RESTOCK_WHATIF_MODE", "GROQ_API_KEY",
+               "RESTOCK_WHATIF_BASE_URL", "RESTOCK_WHATIF_API_KEY")
+GROQ_BASE_URL = "https://api.groq.com/openai/v1"
+DEFAULT_GROQ_MODEL = "openai/gpt-oss-20b"
+API_MAX_TOKENS = 1000           # hosted reasoning models need room before the final answer
+SENT_LOG_LIMIT = 50
 MODEL_ENV = "RESTOCK_WHATIF_MODEL"
 FOUR_BIT_ENV = "RESTOCK_WHATIF_4BIT"
 DEFAULT_OLLAMA_MODEL = "qwen2.5:3b-instruct"
@@ -30,6 +46,60 @@ class LLMError(Exception):
     """The LLM could not be reached or returned something unusable."""
 
 
+def record(backend, system, user):
+    """Keep what is sent to the model (most recent SENT_LOG_LIMIT requests)."""
+    sent = backend.__dict__.setdefault("sent", [])
+    sent.append({"system": system, "user": user})
+    del sent[:-SENT_LOG_LIMIT]
+
+
+class OpenAICompatibleLLM:
+    """OpenAI-style /chat/completions over HTTPS, with urllib only (no extra package)."""
+
+    def __init__(self, base_url, api_key, model, name=None, timeout=TIMEOUT_SECONDS):
+        if not api_key:
+            raise LLMError("no API key set (use Streamlit secrets or an environment variable)")
+        self.base_url = base_url.rstrip("/")
+        self.api_key = api_key
+        self.model = model
+        self.timeout = timeout
+        self.name = name or f"api:{model}"
+        self.cache = {}
+        self.sent = []
+        self.requests_made = 0
+
+    def generate(self, system, user, json_mode=False):
+        key = (system, user, json_mode)
+        if key in self.cache:
+            return self.cache[key]
+        record(self, system, user)
+        body = {"model": self.model, "temperature": 0, "max_tokens": API_MAX_TOKENS,
+                "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
+        if json_mode:
+            body["response_format"] = {"type": "json_object"}
+        request = urllib.request.Request(
+            f"{self.base_url}/chat/completions", data=json.dumps(body).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.api_key}"})
+        self.requests_made += 1
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                data = json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            reason = {401: "invalid API key", 403: "access refused", 404: "model or address not found",
+                      429: "free-tier rate limit reached"}.get(exc.code, "request refused")
+            raise LLMError(f"{self.name}: {reason} (HTTP {exc.code})") from exc
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+            raise LLMError(f"{self.name}: request failed ({exc})") from exc
+        try:
+            text = data["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError) as exc:
+            raise LLMError(f"{self.name}: unexpected response") from exc
+        if not isinstance(text, str) or not text.strip():
+            raise LLMError(f"{self.name}: empty answer")
+        self.cache[key] = text
+        return text
+
+
 class OllamaLLM:
     def __init__(self, model=None, host=None, timeout=TIMEOUT_SECONDS):
         self.model = model or os.environ.get(MODEL_ENV) or DEFAULT_OLLAMA_MODEL
@@ -40,6 +110,7 @@ class OllamaLLM:
         self.name = f"ollama:{self.model}"
 
     def generate(self, system, user, json_mode=False):
+        record(self, system, user)
         body = {"model": self.model, "stream": False,
                 "options": {"temperature": 0, "num_predict": MAX_NEW_TOKENS},
                 "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
@@ -84,6 +155,7 @@ class TransformersLLM:
         self.model = AutoModelForCausalLM.from_pretrained(self.model_name, **options)
 
     def generate(self, system, user, json_mode=False):
+        record(self, system, user)
         messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
         prompt = self.tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
         inputs = self.tokenizer([prompt], return_tensors="pt").to(self.model.device)
@@ -101,6 +173,7 @@ class CallableLLM:
         self.name = name
 
     def generate(self, system, user, json_mode=False):
+        record(self, system, user)
         return self.fn(system, user)
 
 
@@ -114,7 +187,17 @@ def from_env():
         return OllamaLLM()
     if backend in ("transformers", "hf", "huggingface"):
         return TransformersLLM()
-    raise LLMError(f"unknown {BACKEND_ENV}={backend!r}; use none, ollama or transformers")
+    if backend == "groq":
+        return OpenAICompatibleLLM(GROQ_BASE_URL, os.environ.get("GROQ_API_KEY", "").strip(),
+                                   os.environ.get(MODEL_ENV) or DEFAULT_GROQ_MODEL,
+                                   name=f"groq:{os.environ.get(MODEL_ENV) or DEFAULT_GROQ_MODEL}")
+    if backend in ("openai_compatible", "openai-compatible", "api"):
+        base = os.environ.get("RESTOCK_WHATIF_BASE_URL", "").strip()
+        model = os.environ.get(MODEL_ENV, "").strip()
+        if not base or not model:
+            raise LLMError("openai_compatible needs RESTOCK_WHATIF_BASE_URL and RESTOCK_WHATIF_MODEL")
+        return OpenAICompatibleLLM(base, os.environ.get("RESTOCK_WHATIF_API_KEY", "").strip(), model)
+    raise LLMError(f"unknown {BACKEND_ENV}={backend!r}; use none, groq, openai_compatible, ollama or transformers")
 
 
 def extract_json(text):

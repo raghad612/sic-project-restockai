@@ -20,18 +20,48 @@ UNSUPPORTED_PATTERNS = [
      "Only stock and ordering-basis changes can be simulated."),
 ]
 
-# everyday words -> family name (only used if that family exists in the current slice)
+# The 33 product families of the Corporacion Favorita dataset (items.csv). Our subset uses 15 of them.
+# Checked against items_v1.parquet in notebook 12 (section 2b).
+FAVORITA_FAMILIES = (
+    "AUTOMOTIVE", "BABY CARE", "BEAUTY", "BEVERAGES", "BOOKS", "BREAD/BAKERY", "CELEBRATION", "CLEANING",
+    "DAIRY", "DELI", "EGGS", "FROZEN FOODS", "GROCERY I", "GROCERY II", "HARDWARE", "HOME AND KITCHEN I",
+    "HOME AND KITCHEN II", "HOME APPLIANCES", "HOME CARE", "LADIESWEAR", "LAWN AND GARDEN", "LINGERIE",
+    "LIQUOR,WINE,BEER", "MAGAZINES", "MEATS", "PERSONAL CARE", "PET SUPPLIES", "PLAYERS AND ELECTRONICS",
+    "POULTRY", "PREPARED FOODS", "PRODUCE", "SCHOOL AND OFFICE SUPPLIES", "SEAFOOD",
+)
+NAME_STOPWORDS = {"and", "i", "ii"}
+
+# Everyday words -> the Favorita families they can mean. One family: used (with a note).
+# Several families: the app asks which one, it never picks. Reviewed with Raghad's PR #52 comments:
+# "grocery" (GROCERY I or II), "cleaner"/"detergent"/"soap" (CLEANING or HOME CARE) and
+# "cheese" (DAIRY or DELI) are ambiguous on purpose.
 SYNONYMS = {
-    "egg": "EGGS", "milk": "DAIRY", "cheese": "DAIRY", "yogurt": "DAIRY", "yoghurt": "DAIRY",
-    "butter": "DAIRY", "bread": "BREAD/BAKERY", "bakery": "BREAD/BAKERY", "chicken": "POULTRY",
-    "meat": "MEATS", "beef": "MEATS", "fruit": "PRODUCE", "vegetable": "PRODUCE", "veg": "PRODUCE",
-    "drink": "BEVERAGES", "soda": "BEVERAGES", "juice": "BEVERAGES", "water": "BEVERAGES",
-    "fish": "SEAFOOD", "seafood": "SEAFOOD", "detergent": "CLEANING", "soap": "CLEANING",
-    "deli": "DELI", "frozen": "FROZEN FOODS", "grocery": "GROCERY I", "groceries": "GROCERY I",
-    "wine": "LIQUOR,WINE,BEER", "beer": "LIQUOR,WINE,BEER", "liquor": "LIQUOR,WINE,BEER",
-    "alcohol": "LIQUOR,WINE,BEER", "shampoo": "PERSONAL CARE", "toothpaste": "PERSONAL CARE",
-    "prepared": "PREPARED FOODS", "meal": "PREPARED FOODS", "cleaner": "HOME CARE",
+    "egg": ("EGGS",),
+    "milk": ("DAIRY",), "yogurt": ("DAIRY",), "yoghurt": ("DAIRY",), "butter": ("DAIRY",),
+    "cheese": ("DAIRY", "DELI"),
+    "bread": ("BREAD/BAKERY",), "bakery": ("BREAD/BAKERY",),
+    "chicken": ("POULTRY",), "beef": ("MEATS",),
+    "fruit": ("PRODUCE",), "vegetable": ("PRODUCE",), "veg": ("PRODUCE",),
+    "juice": ("BEVERAGES",), "soda": ("BEVERAGES",), "water": ("BEVERAGES",),
+    "drink": ("BEVERAGES", "LIQUOR,WINE,BEER"),
+    "fish": ("SEAFOOD",),
+    "alcohol": ("LIQUOR,WINE,BEER",),
+    "detergent": ("CLEANING", "HOME CARE"), "cleaner": ("CLEANING", "HOME CARE"),
+    "soap": ("CLEANING", "HOME CARE", "PERSONAL CARE"),
+    "shampoo": ("PERSONAL CARE", "BEAUTY"), "toothpaste": ("PERSONAL CARE",),
+    "meal": ("PREPARED FOODS",),
 }
+
+
+def name_index():
+    """word (singular) -> families whose name contains it, over the whole Favorita taxonomy."""
+    index = {}
+    for fam in FAVORITA_FAMILIES:
+        for part in re.split(r"[ /,]+", fam.lower()):
+            if part and part not in NAME_STOPWORDS:
+                index.setdefault(singular(part), set()).add(fam)
+    return index
+
 
 ZERO_PATTERNS = [
     r"\bzero\s+(stock|inventory|units)\b", r"\bno\s+(stock|inventory)\b", r"\bout of stock\b",
@@ -91,24 +121,42 @@ def find_item(text, item_ids):
     return None
 
 
-def find_family(text, families):
-    """(family, note) named in the question, matched against the families of this slice."""
-    known = {family_key(f) for f in families}
-    # 1. full family name in the text ("bread/bakery", "personal care", "grocery i")
-    for fam in sorted(known, key=len, reverse=True):
+def find_family(text, families=None):
+    """Product group named in the question: (family, note, candidates, word).
+    - family: one family, or None;
+    - note: shown to the user when an everyday word was mapped ("milk" -> DAIRY);
+    - candidates / word: when the words could mean several families, the possible families and the
+      word, so the app can ask instead of guessing.
+    Matching uses the whole Favorita taxonomy; whether the family is in this store/date is checked later.
+    `families` (the slice's families) is accepted for compatibility and is not needed."""
+    sure, unsure = {}, []           # sure: family -> (word, via synonym); unsure: (word, candidates)
+    # 1. full family names typed as is ("bread/bakery", "grocery i", "home care")
+    for fam in FAVORITA_FAMILIES:
         if re.search(r"(?<![a-z])" + re.escape(fam.lower()) + r"(?![a-z])", text):
-            return fam, None
-    # 2. single words: a part of a family name, or a synonym
+            sure[fam] = (fam.lower(), False)
+    # 2. single words: part of a family name, or an everyday word. A word that fits several
+    #    families only counts when no family is named for sure ("frozen foods": FROZEN FOODS).
+    index = name_index()
     for word in words(text):
         base = singular(word)
-        for fam in sorted(known):
-            parts = [singular(p) for p in re.split(r"[ /,]+", fam.lower()) if p]
-            if base in parts and base not in ("i", "ii", "and", "care", "food", "foods", "supply", "supplies", "home", "personal"):
-                return fam, None
-        if base in SYNONYMS and SYNONYMS[base] in known:
-            fam = SYNONYMS[base]
-            return fam, f"Interpreted '{word}' as the product group {fam}."
-    return None, None
+        options = set(index.get(base, set())) | set(SYNONYMS.get(base, ()))
+        if not options:
+            continue
+        if len(options) == 1:
+            fam = options.pop()
+            sure.setdefault(fam, (word, base not in index))
+        else:
+            unsure.append((word, sorted(options)))
+    if len(sure) == 1:
+        fam, (word, via_synonym) = next(iter(sure.items()))
+        note = f"Interpreted '{word}' as the product group {fam}." if via_synonym else None
+        return fam, note, [], None
+    if len(sure) > 1:
+        return None, None, sorted(sure), "/".join(w for w, _ in sure.values())
+    if unsure:
+        word, options = unsure[0]
+        return None, None, options, word
+    return None, None, [], None
 
 
 def numbers_without(text, exclude):
@@ -155,7 +203,9 @@ def parse_stock(text, orders):
     """stock_change dict, "unclear", or None if the question is not about stock."""
     item_ids = {int(i) for i in orders["item_nbr"]}
     item = find_item(text, item_ids)
-    family, note = find_family(text, orders["family"].unique())
+    family, note, candidates, word = find_family(text)
+    if item is None and candidates:
+        return ("ambiguous", word, candidates), note
     is_zero = any(re.search(p, text) for p in ZERO_PATTERNS)
     stock_words = re.search(r"\b(stock|inventory|on hand|available|units|unit|kg|have|had|in store)\b", text)
     numbers = numbers_without(text, item)
@@ -211,6 +261,13 @@ def parse(question, orders):
     if note:
         notes.append(note)
 
+    if isinstance(stock, tuple) and stock[0] == "ambiguous":
+        _, word, candidates = stock
+        here = {family_key(f) for f in orders["family"].astype(str).unique()}
+        listed = ", ".join(f + ("" if f in here else " (not in this store's list)") for f in candidates)
+        return {"intent": "unclear", "stock_change": None, "policy_change": None,
+                "reason": f"'{word}' could mean more than one product group: {listed}. "
+                          "Which product group do you mean? You can also give an item number."}, notes
     if policy == "unclear" or stock == "unclear":
         reason = ("Which ordering basis do you want: low, expected or high demand estimate?"
                   if policy == "unclear" else "I could not tell what the new stock should be.")

@@ -147,7 +147,10 @@ def family_grounding_problems(stock, question, orders):
     if family in (None, "") or orders is None:
         return []
     text = " " + words_to_digits(question.lower()) + " "
-    named, _ = rules.find_family(text, orders["family"].astype(str).unique())
+    named, _, candidates, _ = rules.find_family(text)
+    if named is None and candidates:
+        return [f"the question could mean several product groups ({', '.join(candidates)}); "
+                "the LLM may not pick one"]
     if named is None or str(family).strip().upper() != named:
         return [f"product group {family!r} is not the one named in the question"]
     return []

@@ -26,11 +26,19 @@ class Answer:
     explanation_source: str = ""             # template | llm
     notes: list = field(default_factory=list)   # warnings and LLM fallback notes
     rejected_explanation: str | None = None   # LLM explanation text that failed the checks
+    sent_to_llm: list = field(default_factory=list)   # exactly what was sent to the LLM for this answer
+
+
+def sent_since(llm, start):
+    return list(getattr(llm, "sent", [])[start:]) if llm is not None else []
 
 
 def ask(question, orders, llm=None):
     """Never raises for user input or a missing/broken LLM; problems come back as status + message."""
-    return finish(interpret(question, orders, llm), orders, llm)
+    start = len(getattr(llm, "sent", [])) if llm is not None else 0
+    answer = finish(interpret(question, orders, llm), orders, llm)
+    answer.sent_to_llm = sent_since(llm, start)
+    return answer
 
 
 def ask_for_item(previous, item_nbr, orders, llm=None):
@@ -40,7 +48,10 @@ def ask_for_item(previous, item_nbr, orders, llm=None):
         return Answer("clarify", "Please pick one of the listed items.")
     result = validate_raw(with_item(previous.raw, item_nbr), orders, source=previous.source)
     result.warnings = list(previous.warnings) + result.warnings
-    return finish(result, orders, llm)
+    start = len(getattr(llm, "sent", [])) if llm is not None else 0
+    answer = finish(result, orders, llm)
+    answer.sent_to_llm = sent_since(llm, start)
+    return answer
 
 
 def finish(interpretation, orders, llm):
