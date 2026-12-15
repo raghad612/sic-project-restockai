@@ -33,6 +33,9 @@ SECRET_KEYS = ("RESTOCK_WHATIF_LLM", "RESTOCK_WHATIF_MODEL", "RESTOCK_WHATIF_MOD
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 DEFAULT_GROQ_MODEL = "openai/gpt-oss-20b"
 API_MAX_TOKENS = 1000           # hosted reasoning models need room before the final answer
+# Groq is behind Cloudflare, which refuses Python's default "Python-urllib" User-Agent with
+# HTTP 403 "error code: 1010" (Colab check, Dec 15). Any named client is accepted.
+USER_AGENT = "restockai-whatif/1.0"
 SENT_LOG_LIMIT = 50
 MODEL_ENV = "RESTOCK_WHATIF_MODEL"
 FOUR_BIT_ENV = "RESTOCK_WHATIF_4BIT"
@@ -79,7 +82,8 @@ class OpenAICompatibleLLM:
             body["response_format"] = {"type": "json_object"}
         request = urllib.request.Request(
             f"{self.base_url}/chat/completions", data=json.dumps(body).encode("utf-8"),
-            headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.api_key}"})
+            headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.api_key}",
+                     "User-Agent": USER_AGENT})
         self.requests_made += 1
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
@@ -87,7 +91,11 @@ class OpenAICompatibleLLM:
         except urllib.error.HTTPError as exc:
             reason = {401: "invalid API key", 403: "access refused", 404: "model or address not found",
                       429: "free-tier rate limit reached"}.get(exc.code, "request refused")
-            raise LLMError(f"{self.name}: {reason} (HTTP {exc.code})") from exc
+            try:                      # the provider's short error text, never the key
+                detail = exc.read(200).decode("utf-8", "replace").strip().replace(self.api_key, "***")
+            except Exception:
+                detail = ""
+            raise LLMError(f"{self.name}: {reason} (HTTP {exc.code})" + (f": {detail}" if detail else "")) from exc
         except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
             raise LLMError(f"{self.name}: request failed ({exc})") from exc
         try:

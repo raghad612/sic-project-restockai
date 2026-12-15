@@ -585,7 +585,8 @@ def start_stub_server(handler_fn):
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            calls.append({"path": self.path, "auth": self.headers.get("Authorization"), "body": body})
+            calls.append({"path": self.path, "auth": self.headers.get("Authorization"),
+                          "agent": self.headers.get("User-Agent"), "body": body})
             status, reply = handler_fn(body)
             data = json.dumps(reply).encode()
             self.send_response(status)
@@ -620,6 +621,8 @@ def test_api_backend_reads_question_and_caches(orders):
         a = ask("What if I had 12 eggs in stock?", orders, llm)
         assert a.status == "ok" and a.interpretation.source == "llm" and a.explanation_source == "llm"
         assert calls[0]["path"] == "/chat/completions" and calls[0]["auth"] == "Bearer test-key"
+        # Colab Dec 15: Groq/Cloudflare refuses Python's default User-Agent (HTTP 403, error 1010)
+        assert calls[0]["agent"] == "restockai-whatif/1.0"
         n = len(calls)
         ask("What if I had 12 eggs in stock?", orders, llm)          # same question again
         assert len(calls) == n                                          # answered from the cache
@@ -636,6 +639,7 @@ def test_api_errors_fall_back_to_rules(orders, status):
         a = ask("What if I had 12 eggs in stock?", orders, OpenAICompatibleLLM(url, "k", "m", name="stub"))
         assert a.status == "ok" and a.interpretation.source == "rules" and a.explanation_source == "template"
         assert f"HTTP {status}" in a.interpretation.llm_error
+        assert '"error": "no"' in a.interpretation.llm_error          # provider's text is shown
     finally:
         stop()
 
