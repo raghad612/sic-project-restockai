@@ -15,6 +15,16 @@ CONFIG_B = {"hidden_units": [256, 128, 64], "dropout": 0.3, "learning_rate": 0.0
             "embed_dim": 4, "calendar_embed_dim": 3}
 CONFIG_C = {"hidden_units": [128, 64], "dropout": 0.2, "learning_rate": 0.0005,
             "embed_dim": 4, "calendar_embed_dim": 3}
+# ---- T18 tuning candidates (Ali). Same embeddings. D and E change one aspect of C; F and G also
+# ---- get a second dropout layer (build_model adds dropout after every hidden layer except the last).
+CONFIG_D = {"hidden_units": [256, 128], "dropout": 0.2, "learning_rate": 0.0005,
+            "embed_dim": 4, "calendar_embed_dim": 3}      # wider
+CONFIG_E = {"hidden_units": [128, 64], "dropout": 0.1, "learning_rate": 0.0005,
+            "embed_dim": 4, "calendar_embed_dim": 3}      # less dropout
+CONFIG_F = {"hidden_units": [128, 64, 32], "dropout": 0.2, "learning_rate": 0.0005,
+            "embed_dim": 4, "calendar_embed_dim": 3}      # deeper
+CONFIG_G = {"hidden_units": [256, 128, 64], "dropout": 0.2, "learning_rate": 0.0005,
+            "embed_dim": 4, "calendar_embed_dim": 3}      # wider and deeper
 
 
 def build_model(config, cardinalities, n_numeric):
@@ -130,25 +140,30 @@ import tensorflow as tf
 from src import config, evaluate
 
 KEYS = ["date", "store_nbr", "item_nbr"]     # row identity, same as the baseline files
-CONFIGS = {"A": CONFIG_A, "B": CONFIG_B, "C": CONFIG_C}
+CONFIGS = {"A": CONFIG_A, "B": CONFIG_B, "C": CONFIG_C,
+           "D": CONFIG_D, "E": CONFIG_E, "F": CONFIG_F, "G": CONFIG_G}
 BUDGET_TOTAL_MIN = 60                        # whole task, from the Issue
 BUDGET_RUN_MIN = 10                          # max per run, from the Issue
 
 
 class TimeLimit(tf.keras.callbacks.Callback):
-    """Stop a run by itself when its time is up, so the budget cannot be overspent."""
+    """Stop a run by itself when its time is up, so the budget cannot be overspent.
+    time_limit_reached says afterwards whether this callback stopped the run (T18)."""
 
     def __init__(self, max_minutes):
         super().__init__()
         self.max_seconds = max_minutes * 60
         self.start = None
+        self.time_limit_reached = False
 
     def on_train_begin(self, logs=None):
         self.start = time.time()
+        self.time_limit_reached = False
 
     def on_epoch_end(self, epoch, logs=None):
         if time.time() - self.start > self.max_seconds:
             print(f"Time limit reached after epoch {epoch + 1}")
+            self.time_limit_reached = True
             self.model.stop_training = True
 
 
@@ -190,29 +205,39 @@ def predictions_table(df, pred):
 
 
 def train_validation_run(config_dict, X_fit, y_fit, X_val, y_val, card, n_numeric,
-                         max_minutes=BUDGET_RUN_MIN):
+                         max_minutes=BUDGET_RUN_MIN, seed=None, max_epochs=None):
     """Train with early stopping on explicit validation data (never validation_split).
-    Returns model (best weights restored), history, best epoch counted from 1, minutes."""
-    tf.keras.utils.set_random_seed(config.SEED)
+    Returns model (best weights restored), history, best epoch counted from 1, minutes.
+    seed=None uses config.SEED and max_epochs=None uses 30, so T13 calls behave as before."""
+    seed = config.SEED if seed is None else seed
+    max_epochs = 30 if max_epochs is None else max_epochs
+    tf.keras.utils.set_random_seed(seed)
     model = build_model(config_dict, card, n_numeric)
     early = tf.keras.callbacks.EarlyStopping(monitor="val_loss", patience=3,
                                              restore_best_weights=True)
+    limit = TimeLimit(max_minutes)
     t0 = time.time()
-    hist = model.fit(X_fit, y_fit, validation_data=(X_val, y_val), epochs=30,
-                     batch_size=1024, callbacks=[early, TimeLimit(max_minutes)], verbose=2)
+    hist = model.fit(X_fit, y_fit, validation_data=(X_val, y_val), epochs=max_epochs,
+                     batch_size=1024, callbacks=[early, limit], verbose=2)
+    hist.time_limit_reached = limit.time_limit_reached   # True -> status stopped_time
     minutes = (time.time() - t0) / 60
     best_epoch = int(np.argmin(hist.history["val_loss"])) + 1
     return model, hist, best_epoch, minutes
 
 
-def train_refit(config_dict, X, y, card, n_numeric, epochs, max_minutes=BUDGET_RUN_MIN):
+def train_refit(config_dict, X, y, card, n_numeric, epochs, max_minutes=BUDGET_RUN_MIN,
+                seed=None):
     """Refit with a frozen number of epochs and no early stopping (no validation rows left).
-    Pitfall: if the time limit stops the run early, the model is not the one we froze."""
-    tf.keras.utils.set_random_seed(config.SEED)
+    Pitfall: if the time limit stops the run early, the model is not the one we froze.
+    seed=None uses config.SEED, so T13 calls behave as before."""
+    seed = config.SEED if seed is None else seed
+    tf.keras.utils.set_random_seed(seed)
     model = build_model(config_dict, card, n_numeric)
+    limit = TimeLimit(max_minutes)
     t0 = time.time()
     hist = model.fit(X, y, epochs=epochs, batch_size=1024,
-                     callbacks=[TimeLimit(max_minutes)], verbose=2)
+                     callbacks=[limit], verbose=2)
+    hist.time_limit_reached = limit.time_limit_reached
     minutes = (time.time() - t0) / 60
     assert len(hist.history["loss"]) == epochs, "training stopped early: do not use this model"
     return model, hist, minutes
