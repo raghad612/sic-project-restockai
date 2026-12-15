@@ -172,12 +172,13 @@ DIRECTION_TEXT = {
 
 
 def explain(simulation, llm=None):
-    """Return (text, source, note). source is 'template' or 'llm'. note says why the LLM was not used."""
+    """Return (text, source, note, rejected). source is 'template' or 'llm'. note says why the LLM
+    text was not used; rejected is that LLM text (placeholders not filled), for the details view."""
     comparison = simulation.comparison
     affected = simulation.affected
     if not affected:
         return ("The saved recommendation already uses these values, so no input changes and every "
-                "suggested order stays the same. " + FOOTER, "template", None)
+                "suggested order stays the same. " + FOOTER, "template", None, None)
     from src.whatif.engine import totals         # local import keeps this module light
     if len(affected) == 1:
         row = comparison[comparison["item_nbr"] == affected[0]].iloc[0]
@@ -191,7 +192,7 @@ def explain(simulation, llm=None):
             "same" if not n_up and not n_down else None
         required, minimum = REQUIRED_SUMMARY, MIN_SUMMARY_PLACEHOLDERS
 
-    text, source, note = template, "template", None
+    text, source, note, rejected = template, "template", None, None
     if llm is not None:
         must = (", ".join("{" + p + "}" for p in required) if required
                 else f"at least {MIN_SUMMARY_PLACEHOLDERS} of the placeholders")
@@ -202,6 +203,7 @@ def explain(simulation, llm=None):
             problems = validate_reword(answer, template, required, direction, minimum)
             if problems:
                 note = "LLM wording rejected (" + "; ".join(problems) + "); template used."
+                rejected = answer
             else:
                 text, source = answer, "llm"
         except LLMError as exc:
@@ -212,4 +214,4 @@ def explain(simulation, llm=None):
         filled = fill(text, values)
     except (KeyError, IndexError, ValueError):
         filled, source = fill(template, values), "template"
-    return filled + " " + FOOTER, source, note
+    return filled + " " + FOOTER, source, note, rejected

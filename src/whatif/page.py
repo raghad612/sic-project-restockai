@@ -134,7 +134,12 @@ def show_answer(answer, llm_name, orders=None, llm=None, key="askwi"):
         st.markdown(f"- Policy before: `{sim.base_policy}`  \n- Policy in the scenario: `{sim.new_policy}`  \n"
                     "- The original was recomputed with `recommend_orders` and matches the saved orders.  \n"
                     "- q10, q50 and q90 were checked to be identical before and after.")
+        st.markdown("**Scenario as read** (" + ("language model" if source == "llm" else "built-in rules") + "):")
         st.code(json.dumps(answer.interpretation.raw, indent=2, default=str), language="json")
+        if answer.rejected_explanation:
+            st.markdown("**Explanation written by the language model but rejected by the checks** "
+                        "(placeholders such as {order_after} are where Python inserts the numbers):")
+            st.code(answer.rejected_explanation, language="text")
 
 
 def render(orders, title="Ask a What-If question", key="askwi"):

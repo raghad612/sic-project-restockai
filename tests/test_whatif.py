@@ -437,6 +437,7 @@ def test_explanation_wrong_direction_rejected(orders):
     a = ask("eggs to 30", orders, CallableLLM(fn))
     assert a.explanation_source == "template"
     assert any("goes up" in n for n in a.notes)
+    assert a.rejected_explanation == "For item {item} the order rises from {order_before} to {order_after}."
 
 
 # ---------------------------------------------------------------------------

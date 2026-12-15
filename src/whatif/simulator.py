@@ -25,6 +25,7 @@ class Answer:
     explanation: str = ""
     explanation_source: str = ""             # template | llm
     notes: list = field(default_factory=list)   # warnings and LLM fallback notes
+    rejected_explanation: str | None = None   # LLM explanation text that failed the checks
 
 
 def ask(question, orders, llm=None):
@@ -56,13 +57,13 @@ def finish(interpretation, orders, llm):
     except WhatIfError as exc:
         return Answer("error", str(exc), interpretation=interpretation, notes=notes)
 
-    text, source, note = explain(simulation, llm)
+    text, source, note, rejected = explain(simulation, llm)
     if note:
         notes.append(note)
     # the caller's table must be untouched
     pd.testing.assert_frame_equal(orders, snapshot)
     return Answer("ok", "", describe(interpretation.scenario, orders), interpretation, simulation,
-                  text, source, notes)
+                  text, source, notes, rejected)
 
 
 # ---------------------------------------------------------------------------
