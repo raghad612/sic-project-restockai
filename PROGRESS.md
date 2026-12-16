@@ -2,6 +2,31 @@
 
 Newest first. Each entry: done, decisions, open issues.
 
+## 2026-12-15 — T14 final model comparison (Issue #49)
+
+**Status:** Done
+
+**Done:** Final comparison of seasonal naive, LightGBM, XGBoost, MLP v1 and MLP v2 from saved predictions, notebook notebooks/11_model_comparison_t14.ipynb, branch raghad/t14-comparison. Owners: Raghad and Ali; reviewer Ali. No training and no new predictions. Integrity: 374,738 identical unique keys and targets in all five files; no missing, infinite or negative predictions; validation 142,411 and test 232,327 rows (count families 101,562 and 165,512). Re-scored with src/evaluate.py: saved metrics reproduced (largest difference 7.1e-15 WAPE); independent numpy WAPE check passed. New files in restockai-work/outputs: model_comparison_overall_v1.csv (5 rows), model_comparison_by_family_v1.csv (155 rows), model_comparison_v1.png; three rows added to DATA.md. Results in notes/results.md.
+
+**Decisions:**
+- (a) Rule fixed in the Issue: best point model = lowest validation count-family WAPE; test is reported, never used to choose.
+- (b) Validation count-family WAPE: XGBoost 40.7208, LightGBM 40.9917, MLP v2 41.1178, MLP v1 42.1239, naive 59.2370. Test: 40.5558, 41.6618, 43.1126, 45.9783, 59.0879. XGBoost has the lowest test WAPE in 12 of 14 families (MLP v2 wins HOME CARE and LIQUOR,WINE,BEER).
+- (c) The quantile and order layer (T11, T19) stays on LightGBM; nothing was retrained after the freeze.
+- (d) No mean/SD over seeds and no significance claim.
+
+**Open:**
+- One seed per model; the seed noise of the tree models was not measured. The XGBoost lead over LightGBM (0.27 validation points) is small, and LightGBM reached its 1,500-tree cap.
+- MLP v2 validation predictions come from the D_valpred rerun (41.12), not the official tuning run (41.27).
+- Validation is not fully fresh (item selection and EDA used data to 2017-04-30).
+- Only LightGBM has quantile models, so interval quality is not compared across models.
+
+**What did not work:** nothing failed in T14. Deeper MLPs and the extra MLP seed already failed in T18 (see that entry).
+
+**For report section 3.3 Modeling:** Five point models were compared on identical rows. By validation count-family WAPE, XGBoost is first (40.72%), followed by LightGBM (40.99%), the tuned MLP (41.12%), the first MLP (42.12%) and the seasonal naive baseline (59.24%). The test order is the same (40.56%, 41.66%, 43.11%, 45.98%, 59.09%). The tree models beat the MLPs in most families, and tuning improved the MLP by 2.9 test points without closing the gap. The differences between the three best models are small and come from single runs.
+
+**For report section 3.5 Testing and Improvements:** The comparison used only saved predictions, matched keys and targets across all models, and re-scored with the shared evaluate.py. The saved metrics were reproduced to 1e-14.
+
+**For report section 4.1 Accomplishments:** XGBoost lowers test count-family WAPE by 31.4% against the same-day-last-week rule (59.09% to 40.56%). XGBoost is the selected point-forecast model (lowest validation WAPE under the pre-fixed rule), while the order recommendations continue to use the LightGBM quantile forecasts.
 ## 2026-12-15 — What-If Scenario Simulator, Level 1 (PR #52, T22 Issue #55)
 
 **Status:** Done. PR #52 merged into `main` on Dec 16 (merge commit b438393; branch `nour/whatif-llm` at 5eb83e4), closes Issue #55 (T22). Raghad's reviews 1 (Dec 15) and 2 (Dec 16) addressed and accepted.
