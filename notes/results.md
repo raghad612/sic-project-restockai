@@ -697,3 +697,53 @@ Count families (GROCERY I, DELI) are rounded up; PRODUCE (kg) is not rounded.
 - The only measured interval coverage is T11's q10-q90 coverage on count families: 78.47% validation and 78.57% test. Individual q10 or q90 coverage is not established.
 - Family validation rejects only null or empty names (Dec 11 decision): no complete list of the 15 families exists in src/, so a new, unrecognized family would fall back to "count" and be rounded up. Stage 0 checked that all 15 families in the real table are known.
 - Sales are not necessarily demand: stockouts can censor observed sales.
+
+---
+# T14 Final model comparison (point forecasts)
+
+## Method
+
+T14 compares five saved point-forecast models on the same eligible rows: seasonal naive (lag 7), LightGBM (T10), XGBoost (T17), MLP v1 (T13, config C) and MLP v2 (T18, config D). It is comparison only: no model was trained and no new prediction was made. Notebook: notebooks/11_model_comparison_t14.ipynb.
+
+Integrity checks: all five files hold the same 374,738 unique (date, store_nbr, item_nbr) keys with identical targets; no missing, infinite or negative predictions; validation 142,411 and test 232,327 scored rows (count families 101,562 and 165,512). All five were re-scored with src/evaluate.py. Every saved metrics file was reproduced (largest difference 3.6e-15 MAE and 7.1e-15 WAPE), and an independent numpy WAPE check agreed within 7.1e-15. Overall figures use count families only, because kg and mixed-unit families cannot be added to counts.
+
+## Overall comparison (count families, lower is better)
+
+| Model | Val MAE | Val WAPE % | Test MAE | Test WAPE % | Test WAPE lower than naive |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| XGBoost | 9.9762 | 40.7208 | 9.9194 | 40.5558 | 31.4% |
+| LightGBM | 10.0426 | 40.9917 | 10.1899 | 41.6618 | 29.5% |
+| MLP v2 (T18, D) | 10.0735 | 41.1178 | 10.5447 | 43.1126 | 27.0% |
+| MLP v1 (T13, C) | 10.3200 | 42.1239 | 11.2457 | 45.9783 | 22.2% |
+| Seasonal naive | 14.5125 | 59.2370 | 14.4521 | 59.0879 | - |
+
+## Selection
+
+Rule fixed before the comparison: the best point model has the lowest validation count-family WAPE. XGBoost is first on validation (40.72%), 0.27 points ahead of LightGBM and 0.40 ahead of MLP v2. The test order is the same (XGBoost 1.11 points ahead of LightGBM); test was reported, not used to choose. XGBoost has the lowest test WAPE in 12 of 14 families. MLP v2 is lowest in HOME CARE (46.13 against 46.41) and LIQUOR,WINE,BEER (55.80 against 56.89). Tuning improved the MLP by 2.87 test WAPE points (45.98 to 43.11), but it stays behind both tree models. On test, MLP v2 is worse than the naive baseline only in EGGS, and MLP v1 in EGGS, MEATS and PRODUCE. On test, count-family WAPE was 31.4% lower than the seasonal naive baseline for XGBoost, 29.5% lower for LightGBM, 27.0% lower for MLP v2 and 22.2% lower for MLP v1.
+
+## Limits
+
+- One seed per model, so no significance is claimed. The XGBoost lead over LightGBM is small (0.27 validation points). T18 ran config D with three seeds: validation WAPE 41.27 to 42.48, a range wider than that gap. The seed noise of the tree models was not measured.
+- The MLP v2 validation predictions (41.1178) come from the validation-prediction rerun D_valpred_attempt1, not from the official T18 tuning run (41.2731). These are different runs.
+- LightGBM reached its 1,500-tree cap in T10, while the selected XGBoost configuration used 582 trees. A larger LightGBM tree budget might narrow the gap; this was not tested.
+- Validation is not fully fresh: item selection and EDA used data to 2017-04-30. The test period was shared by earlier tasks and is not a new independent dataset.
+- Future-dependent filled rows (T8) can still influence later lag features. Sales are not necessarily demand, because stockouts can censor sales.
+
+## Relationship to the decision layer and the quantile models
+
+XGBoost is the selected point model (lowest validation WAPE under the pre-fixed rule). The T11 quantile models and the T19 decision layer use LightGBM and were not changed or retrained. Only LightGBM has quantile models; no XGBoost quantiles exist, so interval quality is not compared across models, and the effect of XGBoost-based quantiles was not measured.
+
+Context from lgbm_quantiles_metrics_v1.csv (count families):
+
+| Period | Version | Rows | q10-q90 coverage % | Mean width |
+| --- | --- | ---: | ---: | ---: |
+| Validation | Raw | 101,562 | 78.36 | 27.35 |
+| Validation | Final | 101,562 | 78.47 | 27.31 |
+| Test | Raw | 165,512 | 78.34 | 27.13 |
+| Test | Final | 165,512 | 78.57 | 27.10 |
+
+On test, raw crossings affect 547 rows (0.33%) and 15,668 raw q10 values in test count-family rows are negative. The final table applies the T11 correction: q10 = min(max(q10_raw, 0), q50), q50 remains unchanged, and q90 = max(q90_raw, q50, 0). This is post-processing, not retraining, and does not improve the underlying quantile model. These figures are not a point-forecast comparison.
+
+## Files
+
+Notebook: notebooks/11_model_comparison_t14.ipynb. In Drive (restockai-work/outputs, not in the repo): model_comparison_overall_v1.csv (5 rows), model_comparison_by_family_v1.csv (155 rows), model_comparison_v1.png. No existing prediction, model or metrics file was changed.
