@@ -721,3 +721,16 @@ def test_corrected_key_loads_a_new_connection(monkeypatch):
     llm_second, _ = page.load_llm("groq", "m", second)
     assert first != second and llm_second is not llm_first and llm_second.api_key == "gsk_right"
     assert "gsk_right" not in second                                   # only a hash, never the key
+
+
+def test_counts_of_lower_orders_are_not_a_direction_claim():
+    # Groq on the real table (Dec 16), all orders went UP; this text is correct and must pass
+    from src.whatif.narrate import validate_reword
+    template = "{n_changed} {n_total} {n_up} {n_down} {count_before} {count_after} {kg_before} {kg_after}"
+    groq = ("The suggested order increased because {n_changed} of {n_total} products had a different "
+            "recommendation, with {n_up} higher and {n_down} lower orders. This raised the total unit order "
+            "from {count_before} to {count_after} and the weight order from {kg_before} to {kg_after} kg.")
+    assert validate_reword(groq, template, [], "up", 2) == []
+    # a real wrong-direction claim is still caught
+    assert validate_reword("This gives a lower order: {count_before} to {count_after}.", template, [], "up", 2)
+    assert validate_reword("Each order drops: {count_before} to {count_after}.", template, [], "up", 2)

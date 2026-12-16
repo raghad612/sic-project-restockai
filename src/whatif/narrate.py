@@ -26,11 +26,14 @@ BANNED = ["save", "saves", "saving", "savings", "waste", "profit", "loss", "guar
 REQUIRED_SINGLE = ["item", "order_before", "order_after"]
 REQUIRED_SUMMARY = []          # several products: any MIN_SUMMARY_PLACEHOLDERS of the counts/totals
 MIN_SUMMARY_PLACEHOLDERS = 2
-# direction words about the ORDER only ("the order drops", "a higher order"), not about stock
+# direction words about the ORDER only ("the order drops", "a higher order"), not about stock.
+# Checked on the text with every placeholder replaced by "num": "{n_down} lower orders" is a COUNT
+# ("num lower orders"), not a claim, so an adjective right after "num" is ignored
+# (Groq, real data, Dec 16: "...with {n_up} higher and {n_down} lower orders" was wrongly rejected).
 UP_WORDS = (r"\border\w*\s+(?:\w+\s+){0,3}?(?:increase\w*|rise\w*|rose|grow\w*|goes up|go up|climb\w*|jump\w*)\b"
-            r"|\b(?:higher|larger|bigger|increased)\s+(?:suggested\s+)?order")
+            r"|(?<!num )\b(?:higher|larger|bigger|increased)\s+(?:suggested\s+)?order")
 DOWN_WORDS = (r"\border\w*\s+(?:\w+\s+){0,3}?(?:decrease\w*|drop\w*|fall\w*|fell|shrink\w*|goes down|go down|"
-              r"reduce\w*)\b|\b(?:lower|smaller|reduced|decreased)\s+(?:suggested\s+)?order")
+              r"reduce\w*)\b|(?<!num )\b(?:lower|smaller|reduced|decreased)\s+(?:suggested\s+)?order")
 
 REWORD_SYSTEM = """You explain a What-If result to a supermarket manager in clear, friendly English.
 You get facts written with placeholders in curly braces, e.g. {order_after}.
@@ -149,9 +152,10 @@ def validate_reword(text, template, required=None, direction=None, min_placehold
         problems.append(f"banned words: {hits}")
     if len(text.split()) > MAX_WORDS:
         problems.append(f"longer than {MAX_WORDS} words")
-    if direction in ("down", "same") and re.search(UP_WORDS, lower):
+    counted = PLACEHOLDER_RE.sub("num", text).lower()     # "{n_down} lower orders" -> "num lower orders"
+    if direction in ("down", "same") and re.search(UP_WORDS, counted):
         problems.append("says the order goes up, but it does not")
-    if direction in ("up", "same") and re.search(DOWN_WORDS, lower):
+    if direction in ("up", "same") and re.search(DOWN_WORDS, counted):
         problems.append("says the order goes down, but it does not")
     return problems
 
