@@ -731,7 +731,7 @@ Rule fixed before the comparison: the best point model has the lowest validation
 
 ## Relationship to the decision layer and the quantile models
 
-XGBoost is the best point model. The T11 quantile models and the T19 decision layer use LightGBM and were not changed or retrained. Only LightGBM has quantile models; no XGBoost quantiles exist, so interval quality is not compared across models, and the effect of XGBoost-based quantiles was not measured.
+XGBoost is the selected point model (lowest validation WAPE under the pre-fixed rule). The T11 quantile models and the T19 decision layer use LightGBM and were not changed or retrained. Only LightGBM has quantile models; no XGBoost quantiles exist, so interval quality is not compared across models, and the effect of XGBoost-based quantiles was not measured.
 
 Context from lgbm_quantiles_metrics_v1.csv (count families):
 
@@ -742,7 +742,7 @@ Context from lgbm_quantiles_metrics_v1.csv (count families):
 | Test | Raw | 165,512 | 78.34 | 27.13 |
 | Test | Final | 165,512 | 78.57 | 27.10 |
 
-On test, raw crossings affect 547 rows (0.33%) and 15,668 raw q10 values are negative. The final table applies the T11 correction: q10 = min(max(q10_raw, 0), q50), q50 remains unchanged, and q90 = max(q90_raw, q50, 0). This is post-processing, not retraining, and does not improve the underlying quantile model. These figures are not a point-forecast comparison.
+On test, raw crossings affect 547 rows (0.33%) and 15,668 raw q10 values in test count-family rows are negative. The final table applies the T11 correction: q10 = min(max(q10_raw, 0), q50), q50 remains unchanged, and q90 = max(q90_raw, q50, 0). This is post-processing, not retraining, and does not improve the underlying quantile model. These figures are not a point-forecast comparison.
 
 ## Files
 
