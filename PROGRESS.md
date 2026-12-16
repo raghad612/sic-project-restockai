@@ -54,6 +54,7 @@ Newest first. Each entry: done, decisions, open issues.
 
 **Open:**
 - Manual review done (Nour, Dec 15): of the 3 rewrites that passed `validate`, 2 accepted and 1 rejected by hand (row 372585: adds "units", which is not an allowed fact, and presents DEMO zero stock as real). Final: 2 of 20 LLM rewrites used.
+- Dec 16 (Nour, for PR #51): branch synced with `main` (What-If PR #52 merged; PROGRESS.md conflict only, both kept); notebook renamed `10_explain_llm_leen.ipynb` → `13_explain_llm_leen.ipynb` (10 is taken on `main`); `tests/test_explain_t20.py` added (3 tests: the explained table loads in T20 with the 12 T19 columns identical; T20 still works without it; an accepted rewrite reaches T20 and an invalid one falls back to the template; skipped until T20 is on the branch). `python -m pytest tests/ -q`: 231 passed, 1 skipped on this branch (79 T19 + 27 T21 + 125 What-If); 280 passed with `zahraa/t20-app` merged in a throwaway branch.
 - The store and date were not matched to the T20 demo.
 - `orders_v1_explained.parquet` still holds template text only.
 - The run's notebook is `notebooks/13_explain_llm_leen.ipynb` (outputs cleared; renamed from `10_explain_llm_leen.ipynb` on Dec 16 because 10 is taken on `main`); the first-inference figures come from a separate single cell that is not in the repo.

@@ -102,6 +102,13 @@ Rejected, required phrase changed (row 372479, perishable_q50):
 
 > Demonstration policy: {family} is perishable, hence orders follow the middle estimate, an approximate median, not a calibrated median. Forecast ranges: low {q10}, middle {q50}, high {q90}. Current stock: {stock_on_hand}. Recommended order: {order_qty}.
 
+## T20 integration (Dec 16)
+
+- T20 loads the table set in `RESTOCK_ORDERS_PATH`. `app/logic.py` requires the 12 T19 columns and treats `explanation` as optional; the Recommended Orders detail panel shows T20's own fixed sentence and, when the column is present, the T21 text as "Saved note". Nothing is generated at runtime.
+- `tests/test_explain_t20.py` (runs once T20 is on the branch): the explained table loads in T20 with the 12 T19 columns identical (`assert_frame_equal`); a plain `orders_v1.parquet` still works; an accepted rewrite reaches T20 and an invalid one falls back to the template. With `zahraa/t20-app` merged: 280 tests pass.
+- Manual check (Colab, Dec 16, during the What-If integration test): the T20 app on the real `orders_v1_explained.parquet`, store 11, 2017-07-31, showed the T21 template text as "Saved note" (e.g. item 1047679).
+- The 2 manually accepted rewrites are only in `t21_rewrites_v1.csv`; `orders_v1_explained.parquet` (Stage 1, commit 217c57d) holds template text only.
+
 ## Limitations
 
 - Stage 1 is template-based: it is not GenAI and must not be reported as GenAI.
