@@ -1,6 +1,6 @@
 # What-If Scenario Simulator (Level 1, inventory only): draft for review
 
-Branch `nour/whatif-llm`, made from `main` at f9d6137. PR #52. **Not merged.** Reviewed by Raghad twice (Dec 15, Dec 16); both reviews are addressed below.
+Branch `nour/whatif-llm`, made from `main` at f9d6137. PR #52, Issue #55 (T22: What-If safeguards and final integration). **Not merged.** Reviewed by Raghad twice (Dec 15, Dec 16); both reviews are addressed below.
 
 **Default configuration (Raghad, review 2):** rules only, no language model, no external API. The rules read every question and the template writes every explanation, on real data or STUB. A language model is optional: it is consulted only when the rules cannot read a question, and for the wording of the explanation. Groq is an optional external service; when it is used, the page says what is sent.
 
@@ -137,5 +137,6 @@ The earlier patch file (`notes/whatif_t20_integration.patch`) is removed: T20 no
 3. `notes/whatif_t20_integration.patch` removed; "T20 integration" describes Zahraa's actual hookup.
 4. Test counts and the Dec 16 integration synced here and in PROGRESS.md.
 5. Default demo: rules only (no API). Groq optional; the page shows an "external service" notice with what is sent (test `test_external_service_is_disclosed_on_the_page`).
-6. T21: template explanations only in the app; no live LLM rewording in Recommended Orders.
-Tests: **191 pass** on this branch (79 T19 + 112 What-If). Integration (this branch + `t20` + `t21`, throwaway): **264 pass**.
+6. T21: template explanations only in the app; no live LLM rewording in Recommended Orders. Checked in `t20` (a6a0d82): Recommended Orders uses `app/present.py` `explain()`, a deterministic sentence from the decision-layer values, with no LLM call.
+7. Rules-only check without any key (Dec 16): with `RESTOCK_WHATIF_LLM` and `GROQ_API_KEY` unset, `from_env()` returns no LLM and the rules answer (tests run with no network and no key).
+Test counts: Issue #55 lists 176 What-If-branch tests and 247 combined tests; those were the Dec 16 counts before review 2 (176 = 79 T19 + 97 What-If on the branch; 247 = main + T20 + What-If + T21 combined). After review 2 (more tests): **191 pass** on this branch (79 T19 + 112 What-If). Integration (this branch + `t20` + `t21`, throwaway): **264 pass**.

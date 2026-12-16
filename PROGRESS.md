@@ -2,7 +2,7 @@
 
 Newest first. Each entry: done, decisions, open issues.
 
-## 2026-12-15 — What-If Scenario Simulator, Level 1 (PR #52)
+## 2026-12-15 — What-If Scenario Simulator, Level 1 (PR #52, T22 Issue #55)
 
 **Status:** In review (PR #52, branch `nour/whatif-llm`). Not merged. Raghad's reviews 1 (Dec 15) and 2 (Dec 16) addressed.
 
@@ -26,7 +26,7 @@ Newest first. Each entry: done, decisions, open issues.
 - (k) Colab checks for the review (Dec 15): the family list matches `items_v1.parquet` exactly (33 of 33); Groq (`openai/gpt-oss-20b`, free tier) matched 22 of 22, read 12 of 22 questions and wrote 10 of 12 explanations in 27 requests. Two fixes were needed: a named User-Agent (Cloudflare refused Python's default with HTTP 403, error 1010) and waiting/retrying on HTTP 429 (free per-minute limit).
 
 **Open:**
-- Issue to be created (the proposal asked to discuss scope first); then `Closes #N` in PR #52.
+- Issue #55 (T22: What-If safeguards and final integration) created by Raghad on Dec 16; PR #52 closes it. Waiting for Raghad's review and approval of the final diff.
 - A free hosted app (Streamlit Community Cloud, Replit) has no GPU and too little memory for a local model; with a Groq key in its secrets it uses Groq, otherwise the rules. The demo will be recorded; test with the free-tier limits in mind before recording.
 - Official integration branch (T20 + What-If + T21) after PR #52 and T20 merge; rerun the full tests there and record the demo (rules only by default).
 - All T19 DEMO assumptions (policy, zero stock, rounding, timing) apply to every simulated result; with DEMO zero stock, "zero stock" scenarios change nothing.
