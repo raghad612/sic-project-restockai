@@ -1,6 +1,6 @@
-# What-If Scenario Simulator (Level 1, inventory only): draft for review
+# What-If Scenario Simulator (Level 1, inventory only)
 
-Branch `nour/whatif-llm`, made from `main` at f9d6137. PR #52, Issue #55 (T22: What-If safeguards and final integration). **Not merged.** Reviewed by Raghad twice (Dec 15, Dec 16); both reviews are addressed below.
+**Status: done.** PR #52 (branch `nour/whatif-llm`, made from `main` at f9d6137) was merged into `main` on Dec 16 (merge commit b438393), closing Issue #55 (T22: What-If safeguards and final integration). Reviewed by Raghad twice (Dec 15, Dec 16); both reviews are addressed below. Remaining after the T20 (PR #54) and T21 (PR #51) merges: run the tests on `main`, check the page in the app, record the demo (rules only).
 
 **Default configuration (Raghad, review 2):** rules only, no language model, no external API. The rules read every question and the template writes every explanation, on real data or STUB. A language model is optional: it is consulted only when the rules cannot read a question, and for the wording of the explanation. Groq is an optional external service; when it is used, the page says what is sent.
 
@@ -21,7 +21,7 @@ Rejected: prices, discounts, promotions, demand or forecast changes, weather, ho
 - **Read-only use of project code:** `src.decision.recommend_orders` and the column lists, plus `src.evaluate.unit_type`.
 - **No writes:** no Drive, model, parquet or config files are written; the orders table passed in is never modified (checked on every call).
 - **Failure-safe:** a missing, unreachable or broken LLM falls back to the rules and template with a note on screen (tested with no Ollama server and with transformers not installed); a bad saved table gives a message, not a crash. The T20 page is hidden unless the start-page toggle is on (see "T20 integration").
-- `python -m pytest tests/ -q`: **204 passed on this branch** (79 existing T19 + 125 new). The branch includes `main` up to 060d4fc (PROGRESS.md merged, both entries kept). Integration test (throwaway branch, not pushed: this branch + `t20` a6a0d82 + `t21`): 247 passed on Dec 16 before review 2, **277 passed after review 2** (incl. the set-or-add follow-up); conflicts only in PROGRESS.md / DATA.md (keep both).
+- `python -m pytest tests/ -q`: **204 passed on the PR #52 branch at merge** (79 existing T19 + 125 new). Integration test (throwaway branch, not pushed: this branch + `t20` a6a0d82 + `t21`): 247 passed on Dec 16 before review 2, **277 passed after review 2** (incl. the set-or-add follow-up); conflicts only in PROGRESS.md / DATA.md (keep both).
 
 ## Files
 | File | Purpose |
@@ -73,7 +73,7 @@ The earlier patch file (`notes/whatif_t20_integration.patch`) is removed: T20 no
 - The T20 start page has an "Ask What-If" toggle. When it is on, `app/streamlit_app.py` shows a third page "Ask What-If", which loads `src.whatif.page.render` with the selected store/date of the real orders table. If `src/whatif` is missing or fails to import, the page is hidden; if it fails while running, an error box is shown and the other pages keep working.
 - On the same start page the user picks the language model: none (rules only), Groq (key field, kept only in the running session, never saved) or Ollama. **Recommended default for the demo: none (rules only).** At commit a6a0d82 the backend list preselects Groq when the toggle is on; suggested change for Zahraa: preselect "none".
 - The What-If page reads the saved orders only; it writes nothing and does not change the Recommended Orders page.
-- T21 in the app: the Recommended Orders page shows the T21 **template** explanation saved in `orders_v1_explained.parquet` (`explanation_text`). There is no live LLM rewording there (Raghad review 2: only 2 of 20 LLM rewrites passed the manual review, not enough). The What-If page has its own explanation code (`src/whatif/narrate.py`) and does not import `src/explain.py`.
+- T21 in the app: on the Recommended Orders page, T20 writes its own fixed sentence from the T19 values (`app/present.py` `explain()`), and, when the loaded table has the optional T21 `explanation` column (`orders_v1_explained.parquet`), shows it as "Saved note". The T21 text is read from the file, not generated at runtime; there is no live LLM rewording there (Raghad review 2: only 2 of 20 LLM rewrites passed the manual review). The What-If page has its own explanation code (`src/whatif/narrate.py`) and does not import `src/explain.py`.
 
 ## Limitations
 - DEMO policy, DEMO zero stock and DEMO rounding from T19 apply to every simulated result.
@@ -137,7 +137,7 @@ The earlier patch file (`notes/whatif_t20_integration.patch`) is removed: T20 no
 3. `notes/whatif_t20_integration.patch` removed; "T20 integration" describes Zahraa's actual hookup.
 4. Test counts and the Dec 16 integration synced here and in PROGRESS.md.
 5. Default demo: rules only (no API). Groq optional; the page shows an "external service" notice with what is sent (test `test_external_service_is_disclosed_on_the_page`).
-6. T21: template explanations only in the app; no live LLM rewording in Recommended Orders. Checked in `t20` (a6a0d82): Recommended Orders uses `app/present.py` `explain()`, a deterministic sentence from the decision-layer values, with no LLM call.
+6. T21: template explanations only in the app; no live LLM rewording in Recommended Orders (details: "T20 integration" above).
 7. Rules-only check without any key (Dec 16): with `RESTOCK_WHATIF_LLM` and `GROQ_API_KEY` unset, `from_env()` returns no LLM and the rules answer (tests run with no network and no key).
 Test counts: Issue #55 lists 176 What-If-branch tests and 247 combined tests; those were the Dec 16 counts before review 2 (176 = 79 T19 + 97 What-If on the branch; 247 = main + T20 + What-If + T21 combined). After review 2 (commit 0d03f76): 191 on this branch (79 T19 + 112 What-If), 264 combined. After the follow-up below: 204 and 277.
 
