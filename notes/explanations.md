@@ -33,7 +33,7 @@ An LLM text is accepted only if all of these hold; otherwise the template is use
 - Runtime: Colab, Tesla T4, transformers 5.24.1, float16. First inference (one hand-written sentence): load 69.6 s including the first download, 55 tokens in 2.9 s (18.8 tokens/s), peak GPU memory 3.11 of 15.6 GB. These figures come from a separate single cell run before the notebook; the notebook's own inference cell uses a shorter sentence.
 - Rows: store 11, date 2017-07-31, 20 rows (10 `nonperishable_q90`, 10 `perishable_q50`). Store and date are the lowest store number on the latest date in `orders_v1.parquet`; they were not matched to the T20 demo. Within each group the rows were sampled with `random_state=42`.
 - Result: **3 rewrites accepted by `validate` (LLM), 17 rejected (template kept)**. No rewrite was identical to its template.
-- Run: `notebooks/10_explain_llm_leen.ipynb` (outputs cleared) on branch `nour/t21-explain` at commit 1cee58a; 106 tests passed before the run. Review sheet: `t21_rewrites_v1.csv` in restockai-work/outputs. `orders_v1_explained.parquet` was not changed and contains no LLM text.
+- Run: `notebooks/13_explain_llm_leen.ipynb` (named `10_explain_llm_leen.ipynb` at the time of the run; renamed on Dec 16 because 10 is taken on `main`; outputs cleared) on branch `nour/t21-explain` at commit 1cee58a; 106 tests passed before the run. Review sheet: `t21_rewrites_v1.csv` in restockai-work/outputs. `orders_v1_explained.parquet` was not changed and contains no LLM text.
 
 ### Prompt
 
