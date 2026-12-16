@@ -25,8 +25,10 @@ UNIT_WORD = {"count": "units", "kg": "kg", "mixed": "units/kg"}
 
 
 @st.cache_resource(show_spinner="Loading the language model...")
-def load_llm(backend, model):
-    """The configured LLM, loaded once per backend/model. Returns (llm or None, error text or None)."""
+def load_llm(backend, model, settings_id):
+    """The configured LLM, loaded once per backend, model and key. Returns (llm or None, error text or None).
+    settings_id is a fingerprint of the key and address, so a corrected key loads a new connection
+    (the key itself is not used as a cache argument)."""
     try:
         return llm_module.from_env(), None
     except llm_module.LLMError as exc:
@@ -49,12 +51,21 @@ def apply_streamlit_secrets():
         pass
 
 
+def settings_fingerprint():
+    """Short hash of the key and address settings: changes when the user corrects a key."""
+    import hashlib
+    import os
+    parts = [os.environ.get(name, "") for name in ("GROQ_API_KEY", "RESTOCK_WHATIF_API_KEY",
+                                                   "RESTOCK_WHATIF_BASE_URL", "RESTOCK_WHATIF_4BIT")]
+    return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()[:16]
+
+
 def current_llm():
     import os
     apply_streamlit_secrets()
     backend = os.environ.get(llm_module.BACKEND_ENV, "none")
     model = os.environ.get(llm_module.MODEL_ENV, "")
-    return load_llm(backend, model)
+    return load_llm(backend, model, settings_fingerprint())
 
 
 def basis_text(rule):

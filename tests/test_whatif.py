@@ -706,3 +706,18 @@ def test_retry_wait_uses_retry_after_with_a_cap():
     from src.whatif.llm import RETRY_WAIT_DEFAULT, RETRY_WAIT_MAX, retry_wait
     assert retry_wait("2") == 2 and retry_wait("999") == RETRY_WAIT_MAX
     assert retry_wait(None) == RETRY_WAIT_DEFAULT and retry_wait("soon") == RETRY_WAIT_DEFAULT
+
+
+def test_corrected_key_loads_a_new_connection(monkeypatch):
+    # integration check with the T20 start page (Dec 16): a wrong key, then the right one,
+    # must not keep the first connection in Streamlit's cache
+    from src.whatif import page
+    monkeypatch.setenv("RESTOCK_WHATIF_LLM", "groq")
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_wrong")
+    first = page.settings_fingerprint()
+    llm_first, _ = page.load_llm("groq", "m", first)
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_right")
+    second = page.settings_fingerprint()
+    llm_second, _ = page.load_llm("groq", "m", second)
+    assert first != second and llm_second is not llm_first and llm_second.api_key == "gsk_right"
+    assert "gsk_right" not in second                                   # only a hash, never the key
