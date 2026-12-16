@@ -44,6 +44,13 @@ CASES = [
      "Order perishable products against the low demand estimate."),
     ("Imagine the egg shelf were already stocked with a couple dozen, what then?", "clarify", None),
     ("What if I lower the forecast for bread?", "unsupported", None),
+    # policy scope (Raghad, PR #52 review 2): "all" alone does not mean both groups
+    ("Use the high estimate for all perishable products", "ok",
+     "Order perishable products against the high demand estimate."),
+    ("Use the high estimate for all products", "ok",
+     "Order perishable products against the high demand estimate; "
+     "order other (non-perishable) products against the high demand estimate."),
+    ("Use the high estimate", "clarify", None),
 ]
 
 

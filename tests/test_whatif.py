@@ -246,9 +246,20 @@ def test_rules_first_mode_unsupported_is_final(orders, monkeypatch):
     assert calls == []
 
 
-# ---- LLM-first (default) ----
+# ---- rules_first is the default (Raghad, PR #52 review 2); llm_first is optional ----
 
-def test_llm_first_reads_every_question(orders):
+def test_default_mode_is_rules_first(orders, monkeypatch):
+    monkeypatch.delenv("RESTOCK_WHATIF_MODE", raising=False)
+    llm, calls = counting_llm(stock_raw("add", 12, "family", family="EGGS"))
+    a = ask("What if I had 12 eggs in stock?", orders, llm)
+    # the rules read "set stock to 12"; the LLM is not asked to read the question
+    assert a.status == "ok" and a.interpretation.source == "rules"
+    assert a.interpretation.scenario.stock.action == "set"
+    assert not any("Q:" in c for c in calls)
+
+
+def test_llm_first_reads_every_question(orders, monkeypatch):
+    monkeypatch.setenv("RESTOCK_WHATIF_MODE", "llm_first")
     llm, calls = counting_llm(stock_raw("set", 12, "family", family="EGGS"))
     a = ask("What if I had 12 eggs in stock?", orders, llm)
     assert a.status == "ok" and a.interpretation.source == "llm"
@@ -256,21 +267,24 @@ def test_llm_first_reads_every_question(orders):
     assert row(a, item_of(orders, "EGGS"))["stock_after"] == 12
 
 
-def test_llm_first_disagreement_is_shown(orders):
-    # LLM: add 12; rules: set 12 -> the LLM reading is used and the difference is shown
+def test_llm_first_disagreement_asks_the_user(orders, monkeypatch):
+    # LLM: add 12; rules: set 12 -> two valid readings: ask, never pick one (Raghad, PR #52 review 2)
+    monkeypatch.setenv("RESTOCK_WHATIF_MODE", "llm_first")
     a = ask("What if I had 12 eggs in stock?", orders, fake_llm(stock_raw("add", 12, "family", family="EGGS")))
-    assert a.interpretation.source == "llm" and a.interpretation.scenario.stock.action == "add"
-    assert any("read this question differently" in n for n in a.notes)
+    assert a.status == "clarify" and a.simulation is None
+    assert "two ways" in a.message and "Set stock" in a.message and "Add 12" in a.message
 
 
-def test_llm_first_unsupported_topic_never_simulated(orders):
+def test_llm_first_unsupported_topic_never_simulated(orders, monkeypatch):
+    monkeypatch.setenv("RESTOCK_WHATIF_MODE", "llm_first")
     # even a grounded, valid LLM scenario is not run when the question is about prices
     a = ask("What if milk is 20% cheaper and I had 20 units of item 100100?", orders,
             fake_llm(stock_raw("set", 20, "item", item=100100)))
     assert a.status == "unsupported"
 
 
-def test_llm_first_unsupported_for_valid_question_falls_back(orders):
+def test_llm_first_unsupported_for_valid_question_falls_back(orders, monkeypatch):
+    monkeypatch.setenv("RESTOCK_WHATIF_MODE", "llm_first")
     # Colab Run 1: Qwen said "unsupported" for "What if I had 5 more eggs"
     payload = {"intent": "unsupported", "stock_change": None, "policy_change": None, "reason": "no stock"}
     a = ask("What if I had 5 more eggs", orders, fake_llm(payload))
@@ -287,7 +301,9 @@ def test_llm_first_unsupported_for_valid_question_falls_back(orders):
     {"intent": "unsupported", "stock_change": None, "policy_change": None, "reason": "no"},
     "garbage",
 ])
-def test_llm_first_bad_llm_changes_no_labelled_answer(payload):
+@pytest.mark.parametrize("mode", ["rules_first", "llm_first"])
+def test_bad_llm_changes_no_labelled_answer(payload, mode, monkeypatch):
+    monkeypatch.setenv("RESTOCK_WHATIF_MODE", mode)
     from src.whatif.check_llm import run_check
     result = run_check(llm=fake_llm(payload))
     assert result["match"].all(), result.loc[~result["match"], ["question", "got", "understood"]].to_string()
@@ -329,7 +345,7 @@ def test_llm_invented_policy_rejected(orders):
     payload = {"intent": "whatif", "stock_change": None,
                "policy_change": {"perishable": "expected", "nonperishable": "high"}, "reason": ""}
     a = ask("What if I change the inventory policy?", orders, fake_llm(payload))
-    assert a.status == "clarify" and "not named in the question" in a.interpretation.llm_error
+    assert a.status == "clarify" and "names no product group" in a.interpretation.llm_error
 
 
 def test_llm_extra_policy_group_rejected():
@@ -607,7 +623,8 @@ def chat_reply(text):
     return {"choices": [{"message": {"content": text}}]}
 
 
-def test_api_backend_reads_question_and_caches(orders):
+def test_api_backend_reads_question_and_caches(orders, monkeypatch):
+    monkeypatch.setenv("RESTOCK_WHATIF_MODE", "llm_first")
     from src.whatif.llm import OpenAICompatibleLLM
     reading = stock_raw("set", 12, "family", family="EGGS")
 
@@ -633,6 +650,7 @@ def test_api_backend_reads_question_and_caches(orders):
 
 @pytest.mark.parametrize("status", [401, 429, 500])
 def test_api_errors_fall_back_to_rules(orders, status, monkeypatch):
+    monkeypatch.setenv("RESTOCK_WHATIF_MODE", "llm_first")
     from src.whatif import llm as llm_mod
     from src.whatif.llm import OpenAICompatibleLLM
     monkeypatch.setattr(llm_mod.time, "sleep", lambda s: None)        # 429 retries without waiting
@@ -734,3 +752,46 @@ def test_counts_of_lower_orders_are_not_a_direction_claim():
     # a real wrong-direction claim is still caught
     assert validate_reword("This gives a lower order: {count_before} to {count_after}.", template, [], "up", 2)
     assert validate_reword("Each order drops: {count_before} to {count_after}.", template, [], "up", 2)
+
+
+# ---------------------------------------------------------------------------
+# policy scope (Raghad, PR #52 review 2): "all"/"every" alone does not mean both groups
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("question, policy", [
+    ("Use the high estimate for all perishable products", {"perishable": "q90"}),
+    ("Use the high estimate for every perishable item", {"perishable": "q90"}),
+    ("Use the low estimate for all non-perishable products", {"nonperishable": "q10"}),
+    ("Use the expected estimate for everything else", {"nonperishable": "q50"}),
+    ("Use the high estimate for all products", {"perishable": "q90", "nonperishable": "q90"}),
+    ("Use the high estimate for the whole store", {"perishable": "q90", "nonperishable": "q90"}),
+    ("Use the high estimate for perishable and non-perishable products", {"perishable": "q90", "nonperishable": "q90"}),
+])
+def test_policy_scope(orders, question, policy):
+    a = ask(question, orders)
+    assert a.status == "ok" and a.interpretation.scenario.policy == policy
+
+
+def test_policy_without_a_group_asks(orders):
+    a = ask("Use the high estimate", orders)
+    assert a.status == "clarify" and "For which products" in a.message
+
+
+def test_llm_cannot_widen_policy_scope():
+    from src.whatif.interpret import grounding_problems
+    both = {"policy_change": {"perishable": "high", "nonperishable": "high"}}
+    assert grounding_problems(both, "use the high estimate for all perishable products")
+    assert grounding_problems(both, "use the high estimate")               # no group named
+    assert grounding_problems(both, "use the high estimate for all products") == []
+
+
+def test_external_service_is_disclosed_on_the_page(monkeypatch):
+    import os
+    from unittest import mock
+    pytest.importorskip("streamlit")
+    from streamlit.testing.v1 import AppTest
+    from src.whatif.llm import CallableLLM
+    with mock.patch("src.whatif.llm.from_env", return_value=CallableLLM(lambda s, u: "{}", name="groq:test")):
+        demo = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "whatif", "demo_app.py")
+        at = AppTest.from_file(demo, default_timeout=60).run()
+    assert any("external service" in c.value for c in at.caption)

@@ -1,16 +1,18 @@
 # What-If Scenario Simulator (Level 1, inventory only): draft for review
 
-Branch `nour/whatif-llm`, made from `main` at f9d6137. Draft PR #52. **Not merged.** Not reviewed by the team yet.
+Branch `nour/whatif-llm`, made from `main` at f9d6137. PR #52. **Not merged.** Reviewed by Raghad twice (Dec 15, Dec 16); both reviews are addressed below.
+
+**Default configuration (Raghad, review 2):** rules only, no language model, no external API. The rules read every question and the template writes every explanation, on real data or STUB. A language model is optional: it is consulted only when the rules cannot read a question, and for the wording of the explanation. Groq is an optional external service; when it is used, the page says what is sent.
 
 ## What it does
 A manager types a question ("What if I increase my current stock of eggs from 10 to 30 units?"). The system:
-1. **Understands** it (GenAI): a free open-weight LLM reads every question and fills a fixed JSON schema. Built-in rules are the safety net: they answer when the LLM is unavailable or its reading fails the checks.
+1. **Understands** it: the built-in rules read the question first. Only when they cannot (they would ask a clarification question) and an LLM is configured, the LLM fills a fixed JSON schema (GenAI). If the two give different valid readings, the app asks the user.
 2. **Validates** it in Python: product, item, numbers, policy values; asks for clarification or rejects.
 3. **Recalculates** with T19 `recommend_orders` (the only source of order quantities).
 4. **Compares** original vs simulated recommendation per product.
-5. **Explains** what changed (GenAI): the LLM writes the explanation from a fact template; Python inserts every number and checks the text. Fallback: the template.
+5. **Explains** what changed: with an LLM configured, the LLM writes the explanation from a fact template (GenAI); Python inserts every number and checks the text. Without an LLM, or if the text fails a check: the template.
 
-Supported: stock on hand (set / add / remove) for one item, one product group (several items only when set to zero) or all products (zero only); ordering basis (low / expected / high = q10 / q50 / q90) for perishable and/or non-perishable products.
+Supported: stock on hand (set / add / remove) for one item, one product group (several items only when set to zero) or all products (zero only); ordering basis (low / expected / high = q10 / q50 / q90) for perishable products, other (non-perishable) products, or both. "All" or "every" alone does not mean both groups: "the high estimate for all perishable products" changes perishables only; both groups need "all products", "every product", "everything", "the whole store", "both groups" or both group names. "Use the high estimate" with no group asks which products.
 Rejected: prices, discounts, promotions, demand or forecast changes, weather, holidays, retraining.
 
 ## Isolation (nothing existing is changed)
@@ -18,8 +20,8 @@ Rejected: prices, discounts, promotions, demand or forecast changes, weather, ho
 - **No T21 dependency.** The simulator has its own explanation module (`src/whatif/narrate.py`), its own LLM code and its own tests. It does not import `src/explain.py`, and T21 does not import it.
 - **Read-only use of project code:** `src.decision.recommend_orders` and the column lists, plus `src.evaluate.unit_type`.
 - **No writes:** no Drive, model, parquet or config files are written; the orders table passed in is never modified (checked on every call).
-- **Failure-safe:** a missing, unreachable or broken LLM falls back to the rules and template with a note on screen (tested with no Ollama server and with transformers not installed); a bad saved table gives a message, not a crash. The T20 hookup is off by default (see below).
-- `python -m pytest tests/ -q`: 174 passed on this branch (79 existing T19 + 95 new). The branch includes `main` up to 7a231e9 (PROGRESS.md merged, both entries kept). Also run on a copy of `zahraa/t20-app` with these files added: T20 tests, T19 tests and the new tests all pass together.
+- **Failure-safe:** a missing, unreachable or broken LLM falls back to the rules and template with a note on screen (tested with no Ollama server and with transformers not installed); a bad saved table gives a message, not a crash. The T20 page is hidden unless the start-page toggle is on (see "T20 integration").
+- `python -m pytest tests/ -q`: **191 passed on this branch** (79 existing T19 + 112 new). The branch includes `main` up to 060d4fc (PROGRESS.md merged, both entries kept). Integration test (throwaway branch, not pushed: this branch + `t20` a6a0d82 + `t21`): 247 passed on Dec 16 before review 2, **264 passed after review 2**; conflicts only in PROGRESS.md / DATA.md (keep both).
 
 ## Files
 | File | Purpose |
@@ -27,17 +29,16 @@ Rejected: prices, discounts, promotions, demand or forecast changes, weather, ho
 | `src/whatif/schema.py` | JSON schema, `validate_raw()` (all checks), plain-English description |
 | `src/whatif/rules.py` | Rule-based parser (safety net); the 33 Favorita families and the everyday-word list |
 | `src/whatif/llm.py` | Free backends: Groq / OpenAI-compatible API (optional), Ollama, transformers (Colab, optional 4-bit); records what is sent; JSON extraction |
-| `src/whatif/interpret.py` | LLM-first reading with rules backstop (or rules-first mode); prompt, grounding checks |
+| `src/whatif/interpret.py` | Rules-first reading (default), LLM only when the rules cannot; optional LLM-first mode; prompt, grounding checks |
 | `src/whatif/engine.py` | Runs original + simulated through `recommend_orders`, safety checks, comparison |
 | `src/whatif/narrate.py` | LLM-written explanation from a fact template + validator; template fallback |
 | `src/whatif/simulator.py` | `ask()`, `ask_for_item()`, SAMPLE data |
-| `src/whatif/page.py` | Streamlit panel `render(orders)` |
+| `src/whatif/page.py` | Streamlit panel `render(orders)`; shows the external-service notice when Groq is used |
 | `src/whatif/demo_app.py` | Standalone demo app (no T20 needed) |
-| `src/whatif/check_llm.py` | 22 labelled questions to compare rules vs an LLM |
-| `tests/test_whatif.py` | 95 tests, no network, fake LLMs (incl. the Colab failure cases and LLM-first safety) |
+| `src/whatif/check_llm.py` | 25 labelled questions to compare rules vs an LLM (22 until review 2) |
+| `tests/test_whatif.py` | 112 tests, no network, fake LLMs (incl. the Colab failure cases, both modes, policy scope) |
 | `notebooks/12_whatif_llm_nour.ipynb` | Colab: rules vs LLM-first, family-list check, real data, the app with the LLM via a public link, Groq vs rules (outputs cleared, no writes). Renamed from 11 (notebook 11 is T14). |
 | `requirements-whatif.txt` | Extra packages for this feature only |
-| `notes/whatif_t20_integration.patch` | Optional T20 hookup, NOT applied |
 
 ## How to run
 - Tests: `python -m pytest tests/test_whatif.py -q`
@@ -46,37 +47,41 @@ Rejected: prices, discounts, promotions, demand or forecast changes, weather, ho
 - With an LLM (free):
   - Colab (recommended, T4 GPU): notebook 12. Section 7 starts the app with the LLM and prints a temporary public link for the demo.
   - Ollama on a laptop: install Ollama, run `ollama pull qwen2.5:3b-instruct`, then set `RESTOCK_WHATIF_LLM=ollama`.
-  - Settings: `RESTOCK_WHATIF_MODEL` (default `Qwen/Qwen2.5-3B-Instruct`), `RESTOCK_WHATIF_4BIT=1` (e.g. for the 7B model), `RESTOCK_WHATIF_MODE=llm_first` (default) or `rules_first`.
-- Hosted app with Groq (optional, free tier): in the app's Streamlit secrets (`.streamlit/secrets.toml` locally, which Git ignores, or the Secrets box on Streamlit Community Cloud):
+  - Settings: `RESTOCK_WHATIF_MODEL` (default `Qwen/Qwen2.5-3B-Instruct`), `RESTOCK_WHATIF_4BIT=1` (e.g. for the 7B model), `RESTOCK_WHATIF_MODE=rules_first` (default) or `llm_first` (the LLM reads every question; for comparison runs).
+- Groq (optional external service, free tier; not part of the default demo). It sends the question and the product-group names and item numbers of the selected store/date to Groq; the page says so while Groq is on. In the app's Streamlit secrets (`.streamlit/secrets.toml` locally, which Git ignores, or the Secrets box on Streamlit Community Cloud):
   ```toml
   RESTOCK_WHATIF_LLM = "groq"
   GROQ_API_KEY = "gsk_..."              # never in the repository
   RESTOCK_WHATIF_MODEL = "openai/gpt-oss-20b"   # check the free models in the Groq console
   ```
   If the key is missing or wrong, the free limit is reached (HTTP 429) or the API is down, the app answers with the rules and says why. Identical requests are cached, so repeating a question while recording does not spend requests. Notebook 12 section 8 runs the 22-question check with Groq (about 30-40 requests) and prints what is sent.
-- Without any LLM (no GPU, no key) the rules answer every question: GenAI is then off, and the page says so.
+- Without any LLM (no GPU, no key; the default) the rules answer every question and the template writes every explanation: GenAI is then off, and the page says so.
 
 ## Safety rules (from the proposal) and how they are enforced
 - **LLM never calculates orders:** it only returns the JSON fields; extra keys such as `order_qty` are ignored. Every quantity comes from `recommend_orders` (test: `test_llm_cannot_supply_order_quantities`).
-- **LLM-first with a rules backstop (default):** the LLM reads every question. Its reading is used when it passes grounding and validation and gives a valid scenario or a "which item?" list. Otherwise the rules answer (LLM error, invalid JSON, failed grounding, "unclear" or "unsupported" from the LLM). A question the rules recognise as a price, promotion or forecast change is never simulated, even if the LLM produced a scenario. If both read a valid but different scenario, the LLM reading is used and a note shows the difference. `RESTOCK_WHATIF_MODE=rules_first` restores the commit-2 behaviour.
-- **Grounding:** every number (digits or words), item number, ordering level and product group in the LLM answer must be named in the question (0 allowed for "no stock"); a group may only change if the question names it or all products. Otherwise the LLM answer is rejected.
+- **Rules first (default, Raghad review 2):** the rules read every question; a valid or unsupported reading is final. The LLM is asked only when the rules would ask a clarification question, and its reading is used only if it passes grounding and validation. **Two different valid readings are never resolved silently:** the app shows both and asks the user to rephrase (e.g. "What if I had 12 eggs in stock?": rules "set to 12", an LLM "add 12" → asks; test `test_llm_first_disagreement_asks_the_user`). A price, promotion or forecast question is never simulated. `RESTOCK_WHATIF_MODE=llm_first` lets the LLM read every question (used for the Colab/Groq comparison runs) with the same checks and the same "ask on disagreement" rule.
+- **Grounding:** every number (digits or words), item number, ordering level and product group in the LLM answer must be named in the question (0 allowed for "no stock"); a group may only change if the question names it, or names the whole store ("all products", "everything", ...); "all perishable products" allows perishables only, and a question that names no group allows none. Otherwise the LLM answer is rejected.
 - **Product-group words (Raghad, PR #52):** words are matched against all 33 Favorita families, not only the ones in the current slice. A word that fits one family is used ("milk" → DAIRY, shown as a note); a word that fits several asks which one and never picks: "grocery" (GROCERY I / II), "cleaner", "detergent" (CLEANING / HOME CARE), "soap" (+ PERSONAL CARE), "cheese" (DAIRY / DELI), "drink" (BEVERAGES / LIQUOR,WINE,BEER), "shampoo" (PERSONAL CARE / BEAUTY). Naming two groups also asks. A family that exists in Favorita but not in this store/date is named in the answer, never swapped for another. The LLM may not resolve an ambiguous word either (its reading is rejected and the app asks).
-- **What is sent to an LLM provider:** for reading a question, the prompt rules and fixed examples, the question, and the product-group names with their item numbers for this store/date; for the explanation, the fact template with placeholders (e.g. `{order_after}`) and the instructions. No forecasts, sales, stock or order quantities are sent (test `test_only_question_and_names_are_sent`). Technical details on the page shows every request in full.
+- **What is sent to an LLM provider (shown on the page while Groq is on):** for reading a question, the prompt rules and fixed examples, the question, and the product-group names with their item numbers for this store/date; for the explanation, the fact template with placeholders (e.g. `{order_after}`) and the instructions. No forecasts, sales, stock or order quantities are sent (test `test_only_question_and_names_are_sent`). Technical details on the page shows every request in full.
 - **Validation:** finite, ≥ 0 and ≤ 100,000; the item must exist for this store/date; the group must exist; one value is never copied to several items (asks "which item?" and offers a picker); a remove that would make stock negative is not clipped but asked about; the stated current stock is compared with the saved stock and a note is shown.
 - **Forecasts unchanged:** q10/q50/q90 checked identical in the saved, original and simulated tables.
 - **Reproducible original:** the original is recomputed with `recommend_orders` and must equal the saved `order_qty`, otherwise the comparison is refused.
 - **Explanation:** the LLM writes it from the fact template. Required: the key placeholders (item, original order, new order; for several products any 2 of the given counts), no unknown placeholders, no own digits, no banned claim words (savings, waste, cost, profit, guarantee...), direction words about the order that match the real change (no "the order rises" for a drop), at most 90 words. Otherwise the template is used. Every explanation ends with "Simulated ... not a measured result".
 
-## Optional T20 hookup (for Fatima and Zahraa to decide)
-`notes/whatif_t20_integration.patch` adds a third page "Ask What-If" to `app/streamlit_app.py` (22 lines). It is shown only when `RESTOCK_WHATIF_PAGE=1`; if `src/whatif` is missing or fails to import, the page is hidden; if it fails while running, an error box is shown and the other pages keep working. Tested on a copy of `zahraa/t20-app`: app starts with the flag on and off, the page renders and simulates, all tests pass. Apply only after T20 is merged: `git apply notes/whatif_t20_integration.patch`.
+## T20 integration (Zahraa's hookup, `zahraa/t20-app`)
+The earlier patch file (`notes/whatif_t20_integration.patch`) is removed: T20 now has its own hookup, tested on Dec 16.
+- The T20 start page has an "Ask What-If" toggle. When it is on, `app/streamlit_app.py` shows a third page "Ask What-If", which loads `src.whatif.page.render` with the selected store/date of the real orders table. If `src/whatif` is missing or fails to import, the page is hidden; if it fails while running, an error box is shown and the other pages keep working.
+- On the same start page the user picks the language model: none (rules only), Groq (key field, kept only in the running session, never saved) or Ollama. **Recommended default for the demo: none (rules only).** At commit a6a0d82 the backend list preselects Groq when the toggle is on; suggested change for Zahraa: preselect "none".
+- The What-If page reads the saved orders only; it writes nothing and does not change the Recommended Orders page.
+- T21 in the app: the Recommended Orders page shows the T21 **template** explanation saved in `orders_v1_explained.parquet` (`explanation_text`). There is no live LLM rewording there (Raghad review 2: only 2 of 20 LLM rewrites passed the manual review, not enough). The What-If page has its own explanation code (`src/whatif/narrate.py`) and does not import `src/explain.py`.
 
 ## Limitations
 - DEMO policy, DEMO zero stock and DEMO rounding from T19 apply to every simulated result.
 - No real stock data: with zero saved stock, "zero stock" scenarios change nothing (the app says so).
 - The data has item numbers and product groups, not product names: "eggs" maps to the group EGGS; with several EGGS items the user picks the item.
 - The rule parser understands common phrasings only; unusual wording becomes a clarification question.
-- GenAI needs a GPU (Colab) or a laptop with Ollama; a free hosted app runs rules only.
-- LLM-first means a wrong but grounded and valid LLM reading is used. Four kinds of bad fake LLM change none of the 22 labelled answers, and every reading is shown in the "Understood as" line, with a note when the rules disagree; a real model can still misread unusual questions.
+- The default demo runs rules only. GenAI needs Groq (external, free tier, key), a GPU (Colab) or a laptop with Ollama.
+- Rules first means the LLM only helps with questions the rules cannot read, so in the default mode the LLM reads few questions (on the 25 labelled questions, only the clarification questions reach it). A wrong but grounded and valid LLM reading of such a question can still be used; it is shown in the "Understood as" line. Four kinds of bad fake LLM change none of the 25 labelled answers in either mode.
 
 ## Results (Colab, Dec 15, Tesla T4, Qwen/Qwen2.5-1.5B-Instruct)
 **Run 1 (commit 8b70dac: LLM first, numbers-only grounding).**
@@ -125,3 +130,12 @@ Rejected: prices, discounts, promotions, demand or forecast changes, weather, ho
 - Found and fixed: a corrected key was not picked up until restart (connection cached by backend and model only; now also by a hash of the key settings).
 - Colab, real `orders_v1_explained.parquet`, Groq `openai/gpt-oss-20b`, store 11, 2017-07-31: "item 208384 already has thirty units" → 4 → 0 (read by the rules, Groq asked to clarify; explanation written by Groq); "fresh products … high estimate" → read by Groq, 74 of 201 products changed, all higher; "eggs from 10 to 30" → asked which of the 3 EGGS items, picked 208384 → read by Groq, explanation by Groq, note that the stated stock 10 differs from the saved 0; "milk 20% cheaper" → not supported; "groceries" → asks GROCERY I or II. Technical details showed what was sent: the prompt, the question and the product-group names with item numbers of the store/date; no forecasts, stock or order quantities.
 - Found and fixed: Groq's multi-product explanation ("… {n_up} higher and {n_down} lower orders") was rejected as a wrong direction; a count before "lower orders" is no longer read as a direction claim. Tests: 176 pass.
+
+**Change (Raghad review 2 on PR #52, Dec 16):**
+1. Default mode is now `rules_first`; when the rules and the LLM read two different valid scenarios, the app asks the user (it no longer uses the LLM reading with a note). Tests updated; `llm_first` tests set the mode explicitly.
+2. "All"/"every" no longer mean both product groups; only whole-store phrases do. "Use the high estimate" with no group asks. Same rule in the rules and in the LLM grounding. 3 labelled questions added (25 in total; rules 25 of 25) and 10 tests.
+3. `notes/whatif_t20_integration.patch` removed; "T20 integration" describes Zahraa's actual hookup.
+4. Test counts and the Dec 16 integration synced here and in PROGRESS.md.
+5. Default demo: rules only (no API). Groq optional; the page shows an "external service" notice with what is sent (test `test_external_service_is_disclosed_on_the_page`).
+6. T21: template explanations only in the app; no live LLM rewording in Recommended Orders.
+Tests: **191 pass** on this branch (79 T19 + 112 What-If). Integration (this branch + `t20` + `t21`, throwaway): **264 pass**.

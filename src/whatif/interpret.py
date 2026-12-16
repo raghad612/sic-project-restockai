@@ -1,27 +1,27 @@
-"""Question -> validated scenario. The LLM reads every question; Python and the rules are the safety net.
+"""Question -> validated scenario. The rules read first; the LLM helps only when they cannot.
 
 Mode (environment variable RESTOCK_WHATIF_MODE):
-- "llm_first" (default): every question goes to the LLM. Its reading is used when it passes
+- "rules_first" (default, Raghad's review on PR #52, Dec 16): the rule parser reads every question.
+  A valid or an unsupported reading is final. Only when the rules would ask a clarification
+  question is the LLM consulted; its reading is used if it passes
   (a) JSON parsing, (b) grounding: every number, item number, ordering level and product group it
-  returns must be named in the question, and (c) validation against the saved orders. The rule
-  parser is a backstop only:
-    - LLM error, invalid JSON, failed grounding or a non-valid reading -> the rules' answer;
-    - the rules find an unsupported topic (price, promotion, forecast change) -> unsupported,
-      even if the LLM produced a scenario;
-    - both readings valid but different -> the LLM reading, with a visible note.
-- "rules_first": the commit-2 behaviour (rules decide; the LLM only when the rules ask).
-With no LLM configured (e.g. a hosted app without a GPU), the rules answer every question.
+  returns must be named in the question, and (c) validation against the saved orders.
+- "llm_first" (optional): the LLM reads every question, with the same checks; the rules answer
+  when its reading is not usable. A price, promotion or forecast question is never simulated.
+In both modes, if the rules and the LLM read two valid but different scenarios, the app asks the
+user which one is meant; it never picks one silently.
+With no LLM configured (the default), the rules answer every question.
 
-History: Colab Dec 15, Qwen2.5-1.5B: LLM-first with numbers-only grounding 9/16 (invented a
-policy); rules-first 22/22 with the LLM used 0 times. LLM-first now has full grounding, the
-rules backstop and a stronger default model (3B).
+History: Colab Dec 15: Qwen2.5-1.5B LLM-first with numbers-only grounding 9/16 (invented a
+policy); rules-first 22/22; Groq gpt-oss-20b LLM-first 22/22 with the LLM reading 12/22.
 """
 import json
 import os
 import re
 
 from src.whatif import rules
-from src.whatif.rules import LEVEL_WORDS, words_to_digits
+from src.whatif.rules import (LEVEL_WORDS, NONPERISHABLE_WORDS, PERISHABLE_WORDS, WHOLE_STORE_WORDS,
+                              words_to_digits)
 from src.whatif.llm import LLMError, extract_json
 from src.whatif.schema import Interpretation, describe, slice_summary, validate_raw
 
@@ -106,13 +106,6 @@ def numbers_in(text):
     return {float(n) for n in re.findall(r"\d+(?:\.\d+)?", words_to_digits(text.lower()))}
 
 
-GROUP_WORDS = {
-    "perishable": r"\b(perishables?|fresh goods|fresh products|fresh food|fresh items|fresh)\b",
-    "nonperishable": r"\b(non[\s-]?perishables?|other products|everything else|dry goods|shelf[\s-]stable)\b",
-    "both": r"\b(all|every|everything|both|whole store|all products)\b",
-}
-
-
 def policy_grounding_problems(policy, question):
     """Each ordering level must be named in the question; a group may only change if the question
     names it (or names all products, or no group at all)."""
@@ -120,10 +113,12 @@ def policy_grounding_problems(policy, question):
     if not isinstance(policy, dict):
         return problems
     text = " " + question.lower() + " "
-    without_non = re.sub(GROUP_WORDS["nonperishable"], " ", text)
-    names_per = re.search(GROUP_WORDS["perishable"], without_non) is not None
-    names_non = re.search(GROUP_WORDS["nonperishable"], text) is not None
-    names_all = re.search(GROUP_WORDS["both"], text) is not None
+    names_per = re.search(PERISHABLE_WORDS, re.sub(NONPERISHABLE_WORDS, " ", text)) is not None
+    names_non = re.search(NONPERISHABLE_WORDS, text) is not None
+    names_all = re.search(WHOLE_STORE_WORDS, text) is not None
+    if not (names_per or names_non or names_all) and any(policy.get(g) for g in ("perishable", "nonperishable")):
+        problems.append("the question names no product group for the ordering basis")
+        return problems
     for group in ("perishable", "nonperishable"):
         level = policy.get(group)
         if level is None:
@@ -132,7 +127,7 @@ def policy_grounding_problems(policy, question):
         pattern = LEVEL_WORDS.get(name)
         if pattern is None or not re.search(pattern, text):
             problems.append(f"ordering level {level!r} for {group} is not named in the question")
-        if names_all or not (names_per or names_non):
+        if (names_per and names_non) or (names_all and not names_per and not names_non):
             continue
         if group == "perishable" and not names_per:
             problems.append("perishable products changed but the question names only other products")
@@ -193,8 +188,8 @@ def interpret_with_rules(question, orders, llm_error=None):
 
 
 def current_mode():
-    mode = os.environ.get(MODE_ENV, "llm_first").strip().lower()
-    return mode if mode in MODES else "llm_first"
+    mode = os.environ.get(MODE_ENV, "rules_first").strip().lower()
+    return mode if mode in MODES else "rules_first"
 
 
 def read_with_llm(question, orders, llm):
@@ -244,9 +239,12 @@ def interpret(question, orders, llm=None, mode=None):
         # safety: a price / promotion / forecast question is never simulated
         by_rules.llm_error = "LLM reading not used: the question asks for something that cannot be simulated"
         return by_rules
-    if (mode == "llm_first" and by_llm.status == "ok" and by_rules.status == "ok"
-            and by_rules.scenario != by_llm.scenario):
-        by_llm.warnings.append("The built-in rules read this question differently ("
-                               + describe(by_rules.scenario, orders).rstrip(".")
-                               + "). Check that the 'Understood as' line matches what you meant.")
+    if by_llm.status == "ok" and by_rules.status == "ok" and by_rules.scenario != by_llm.scenario:
+        # two valid readings that differ: ask, never pick one silently (Raghad, PR #52 review 2)
+        return Interpretation(
+            "clarify", None,
+            "I can read this question in two ways: (1) " + describe(by_rules.scenario, orders).rstrip(".")
+            + "; (2) " + describe(by_llm.scenario, orders).rstrip(".")
+            + ". Please rephrase it, for example with 'set stock to' or 'add'.",
+            "llm", list(by_rules.warnings), raw=by_llm.raw)
     return by_llm

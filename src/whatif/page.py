@@ -186,6 +186,12 @@ def render(orders, title="Ask a What-If question", key="askwi"):
                    + (f" ({llm_error})" if llm_error else ""))
     else:
         st.caption(f":material/smart_toy: Language model: {llm_name}")
+        if llm_name.startswith(("groq:", "api:")):
+            # external service: say what leaves the machine (Raghad, PR #52 review 2)
+            st.caption(":material/cloud_upload: This uses an external service. Your question, and the product-group "
+                       "names and item numbers of this store and date, are sent to it; no forecasts, stock, orders "
+                       "or sales. Every request is shown under Technical details. Choose 'No language model' on the "
+                       "start page to keep everything on this computer.")
 
     question_key = f"{key}_question"
     st.session_state.setdefault(question_key, "")

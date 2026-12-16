@@ -76,6 +76,14 @@ LEVEL_WORDS = {
 }
 POLICY_WORDS = r"\b(policy|policies|strategy|strategies|basis|estimate|rule|rules)\b"
 
+# Product groups for an ordering-basis change (shared with the LLM grounding in interpret.py).
+# "all" or "every" alone does NOT mean both groups ("all perishable products" = perishables only);
+# only explicit whole-store expressions do (Raghad, PR #52 review 2).
+PERISHABLE_WORDS = r"\b(perishables?|fresh goods|fresh products|fresh food|fresh items|fresh)\b"
+NONPERISHABLE_WORDS = r"\b(non[\s-]?perishables?|other products|everything else|dry goods|shelf[\s-]stable)\b"
+WHOLE_STORE_WORDS = (r"\b(all products|all (?:the )?items|all product groups|all groups|every product|every item|"
+                     r"everything(?!\s+else)|whole store|entire store|both groups|both product groups)\b")
+
 NUMBER = r"(\d+(?:\.\d+)?)"
 
 ONES = {"zero": 0, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
@@ -189,14 +197,16 @@ def parse_policy(text):
         levels = [to_level]
     level = levels[0]
 
-    non = re.search(r"\b(non[\s-]?perishables?|other products|everything else|dry goods|shelf[\s-]stable)\b", text)
-    text_without_non = re.sub(r"\bnon[\s-]?perishables?\b", " ", text)
-    per = re.search(r"\b(perishables?|fresh goods|fresh products|fresh food|fresh items|fresh)\b", text_without_non)
-    if per and not non:
+    non = re.search(NONPERISHABLE_WORDS, text)
+    per = re.search(PERISHABLE_WORDS, re.sub(NONPERISHABLE_WORDS, " ", text))
+    whole = re.search(WHOLE_STORE_WORDS, text)
+    if (per and non) or (whole and not per and not non):
+        return {"perishable": level, "nonperishable": level}  # both named, or the whole store
+    if per:
         return {"perishable": level, "nonperishable": None}
-    if non and not per:
+    if non:
         return {"perishable": None, "nonperishable": level}
-    return {"perishable": level, "nonperishable": level}      # both, or "all products"
+    return "no_group"                                         # ask: which products?
 
 
 def parse_stock(text, orders):
@@ -268,6 +278,10 @@ def parse(question, orders):
         return {"intent": "unclear", "stock_change": None, "policy_change": None,
                 "reason": f"'{word}' could mean more than one product group: {listed}. "
                           "Which product group do you mean? You can also give an item number."}, notes
+    if policy == "no_group":
+        return {"intent": "unclear", "stock_change": None, "policy_change": None,
+                "reason": "For which products: perishable products, other (non-perishable) products, "
+                          "or all products?"}, notes
     if policy == "unclear" or stock == "unclear":
         reason = ("Which ordering basis do you want: low, expected or high demand estimate?"
                   if policy == "unclear" else "I could not tell what the new stock should be.")
