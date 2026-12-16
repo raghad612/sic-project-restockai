@@ -4,7 +4,7 @@ Newest first. Each entry: done, decisions, open issues.
 
 ## 2026-12-15 — What-If Scenario Simulator, Level 1 (PR #52, T22 Issue #55)
 
-**Status:** In review (PR #52, branch `nour/whatif-llm`). Not merged. Raghad's reviews 1 (Dec 15) and 2 (Dec 16) addressed.
+**Status:** Done. PR #52 merged into `main` on Dec 16 (merge commit b438393; branch `nour/whatif-llm` at 5eb83e4), closes Issue #55 (T22). Raghad's reviews 1 (Dec 15) and 2 (Dec 16) addressed and accepted.
 
 **Done:** Natural-language What-If simulator for inventory scenarios (owner: Nour). A manager types a question; the built-in rules read it into a fixed JSON scenario, and an optional LLM reads it only when the rules cannot; Python checks it (grounding in the question, item/group/number validation); T19 `recommend_orders` recalculates the original and the simulated orders; the page shows both side by side; with an LLM configured, the LLM writes the explanation and Python inserts every number (otherwise the template). Default demo: rules only, no external API. New files only: `src/whatif/` (schema, rules, llm, interpret, engine, narrate, simulator, page, demo_app, check_llm), `tests/test_whatif.py`, `notebooks/12_whatif_llm_nour.ipynb` (outputs cleared, no writes), `notes/whatif.md`, `requirements-whatif.txt`, and this entry (the earlier `notes/whatif_t20_integration.patch` was removed in review 2). `python -m pytest tests/ -q`: **204 passed** (79 T19 + 125 new). Integration test (Dec 16, throwaway branch main + T20 `zahraa/t20-app` a6a0d82 + What-If + T21, before review 2): 247 pass together, PROGRESS.md/DATA.md conflicts only; the What-If page ran in the T20 app on the real `orders_v1_explained.parquet` (store 11, 2017-07-31) with Groq and with rules only (see notes/whatif.md). Rerun after review 2 (this branch + `t20` + `t21`): 277 pass.
 
@@ -26,9 +26,8 @@ Newest first. Each entry: done, decisions, open issues.
 - (k) Colab checks for the review (Dec 15): the family list matches `items_v1.parquet` exactly (33 of 33); Groq (`openai/gpt-oss-20b`, free tier) matched 22 of 22, read 12 of 22 questions and wrote 10 of 12 explanations in 27 requests. Two fixes were needed: a named User-Agent (Cloudflare refused Python's default with HTTP 403, error 1010) and waiting/retrying on HTTP 429 (free per-minute limit).
 
 **Open:**
-- Issue #55 (T22: What-If safeguards and final integration) created by Raghad on Dec 16; PR #52 closes it. Waiting for Raghad's review and approval of the final diff.
 - A free hosted app (Streamlit Community Cloud, Replit) has no GPU and too little memory for a local model; with a Groq key in its secrets it uses Groq, otherwise the rules. The demo will be recorded; test with the free-tier limits in mind before recording.
-- Official integration branch (T20 + What-If + T21) after PR #52 and T20 merge; rerun the full tests there and record the demo (rules only by default).
+- The What-If page appears in the app once T20 (PR #54) is merged: Zahraa's start-page toggle loads `src.whatif.page`. After the T20 and T21 merges: run `python -m pytest tests/ -q` on `main`, check the page, record the demo (rules only by default).
 - All T19 DEMO assumptions (policy, zero stock, rounding, timing) apply to every simulated result; with DEMO zero stock, "zero stock" scenarios change nothing.
 - The data has item numbers and product groups, not product names.
 
@@ -43,7 +42,7 @@ Newest first. Each entry: done, decisions, open issues.
 
 ## 2026-12-15 — T21 Stage 2: LLM rewording on a small sample (Issue #50)
 
-**Status:** Done (run and manual review complete)
+**Status:** Done (run and manual review complete). PR #51 ready for review after the Dec 16 sync with `main`.
 
 **Done:** Stage 2 (Leen) on branch `nour/t21-explain` at commit 1cee58a, in Colab on a Tesla T4 (106 tests passed). First inference with `Qwen/Qwen2.5-1.5B-Instruct` (Apache 2.0): load 69.6 s including the first download, 18.8 tokens/s, peak GPU memory 3.11 of 15.6 GB. Then 20 rows (store 11, 2017-07-31; 10 perishable, 10 non-perishable) were reworded and checked with `validate`: 3 accepted, 17 kept the template. Review sheet `t21_rewrites_v1.csv` saved in restockai-work/outputs. Details, prompt and per-row results are in `notes/explanations.md`.
 
@@ -56,7 +55,7 @@ Newest first. Each entry: done, decisions, open issues.
 - Manual review done (Nour, Dec 15): of the 3 rewrites that passed `validate`, 2 accepted and 1 rejected by hand (row 372585: adds "units", which is not an allowed fact, and presents DEMO zero stock as real). Final: 2 of 20 LLM rewrites used.
 - Dec 16 (Nour, for PR #51): branch synced with `main` (What-If PR #52 merged; PROGRESS.md conflict only, both kept); notebook renamed `10_explain_llm_leen.ipynb` → `13_explain_llm_leen.ipynb` (10 is taken on `main`); `tests/test_explain_t20.py` added (3 tests: the explained table loads in T20 with the 12 T19 columns identical; T20 still works without it; an accepted rewrite reaches T20 and an invalid one falls back to the template; skipped until T20 is on the branch). `python -m pytest tests/ -q`: 231 passed, 1 skipped on this branch (79 T19 + 27 T21 + 125 What-If); 280 passed with `zahraa/t20-app` merged in a throwaway branch.
 - The store and date were not matched to the T20 demo.
-- `orders_v1_explained.parquet` still holds template text only.
+- `orders_v1_explained.parquet` holds template text only; the 2 accepted rewrites are only in `t21_rewrites_v1.csv`. Final approach (Dec 16): the app keeps the template output; no live LLM rewording in Recommended Orders (Raghad, What-If review 2).
 - The run's notebook is `notebooks/13_explain_llm_leen.ipynb` (outputs cleared; renamed from `10_explain_llm_leen.ipynb` on Dec 16 because 10 is taken on `main`); the first-inference figures come from a separate single cell that is not in the repo.
 
 **What did not work:** The first inference lost 4 of the 6 placeholders and the phrase "Demonstration policy". A stricter prompt that names each placeholder still gave only 3 of 20 valid rewrites: 15 lost placeholders (usually `{family}`, or q10/q50/q90 written without braces) and 11 lost a required phrase.
@@ -65,7 +64,7 @@ Newest first. Each entry: done, decisions, open issues.
 
 ## 2026-12-14 — T21 LLM-assisted recommendation explanations (Issue #50)
 
-**Status:** In progress (Stage 1 done; Stage 2 by Leen, due Dec 16 12:00)
+**Status:** Done (Stage 1; Stage 2 done, see the entry above)
 
 **Done:** Stage 1 (Nour) on branch `nour/t21-explain`. Verified the merged T19 schema in `src/decision.py` and `orders_v1.parquet`: 12 columns, 374,738 rows, `rule_used` nonperishable_q90 232,120 rows and perishable_q50 142,618 rows, `stock_source` demo_zero on every row. `src/explain.py`: `build_template(row)`, `fill(template, row)` and `validate(text, row)` (commit fc1f95d); `choose_text(row, rewrite=None)`, `add_explanations(orders, rewrites=None)` and `save_explained(out, path, overwrite=False)` (commit 217c57d). `tests/test_explain.py` (commit 8946807): 3 fixed rows with expected text; an invented number, each banned example word and each missing placeholder fail validation; a table without the column still works; the original 12 columns are unchanged; plus unknown placeholder, too long, wrong-rule wording, LLM rewrite used only when valid, wrong columns and no-overwrite cases. `python -m pytest tests/ -q`: 106 passed (79 T19 + 27 T21). Full run in Colab on commit 217c57d: `orders_v1_explained.parquet` (374,738 × 13) saved in restockai-work/outputs and reloaded; the 12 original columns are identical to `orders_v1.parquet` (`assert_frame_equal`); 0 missing explanations; max 35 words; 81.6 s.
 
@@ -81,10 +80,10 @@ Newest first. Each entry: done, decisions, open issues.
 
 **Open:**
 - Decisions (b) to (e) are waiting for Raghad's confirmation on #50.
-- Stage 2 (Leen): one LLM inference, about 20 rewritten rows for the demo store and date, results in `notes/explanations.md`.
-- Integration check (Fatima and Zahraa): set `RESTOCK_ORDERS_PATH` to the explained table and confirm T20 shows the explanation.
+- Stage 2 (Leen): done on Dec 15, see the entry above.
+- Integration check: done on Dec 16. T20 shows the `explanation` column as "Saved note" (Colab, real table, store 11, 2017-07-31) and `tests/test_explain_t20.py` checks the load with the 12 T19 columns unchanged.
 - The banned-word list is a fixed word list; it cannot catch every unsupported claim an LLM might phrase differently.
-- Stage 1 explanations are template-based. They must not be called GenAI in the report unless Stage 2 succeeds.
+- Stage 1 explanations are template-based and must not be called GenAI in the report. Stage 2 (LLM rewording) is reported as an experiment: 2 of 20 rewrites accepted.
 
 **What did not work:**
 - Running the tests locally: the Mac's built-in Python 3.9 cannot install the pinned `numpy==2.4.6` and `pandas==2.2.3` (they need Python 3.11+), and Homebrew `python@3.12` failed to build on Intel macOS (Tier 3, mpdecimal compile error). Tests and the full run were done in Colab on the pushed branch instead, so the tested code is the committed code.
