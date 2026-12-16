@@ -4,7 +4,7 @@ Newest first. Each entry: done, decisions, open issues.
 
 ## 2026-12-15 — T14 final model comparison (Issue #49)
 
-**Status:** In review
+**Status:** Done
 
 **Done:** Final comparison of seasonal naive, LightGBM, XGBoost, MLP v1 and MLP v2 from saved predictions, notebook notebooks/11_model_comparison_t14.ipynb, branch raghad/t14-comparison. Owners: Raghad and Ali; reviewer Ali. No training and no new predictions. Integrity: 374,738 identical unique keys and targets in all five files; no missing, infinite or negative predictions; validation 142,411 and test 232,327 rows (count families 101,562 and 165,512). Re-scored with src/evaluate.py: saved metrics reproduced (largest difference 7.1e-15 WAPE); independent numpy WAPE check passed. New files in restockai-work/outputs: model_comparison_overall_v1.csv (5 rows), model_comparison_by_family_v1.csv (155 rows), model_comparison_v1.png; three rows added to DATA.md. Results in notes/results.md.
 
@@ -19,7 +19,6 @@ Newest first. Each entry: done, decisions, open issues.
 - MLP v2 validation predictions come from the D_valpred rerun (41.12), not the official tuning run (41.27).
 - Validation is not fully fresh (item selection and EDA used data to 2017-04-30).
 - Only LightGBM has quantile models, so interval quality is not compared across models.
-- The report text that calls LightGBM the main model (sections 3.3, 3.5 and 4.1) must be rewritten to match this result.
 
 **What did not work:** nothing failed in T14. Deeper MLPs and the extra MLP seed already failed in T18 (see that entry).
 
@@ -27,7 +26,7 @@ Newest first. Each entry: done, decisions, open issues.
 
 **For report section 3.5 Testing and Improvements:** The comparison used only saved predictions, matched keys and targets across all models, and re-scored with the shared evaluate.py. The saved metrics were reproduced to 1e-14.
 
-**For report section 4.1 Accomplishments:** XGBoost lowers test count-family WAPE by 31.4% against the same-day-last-week rule (59.09% to 40.56%). XGBoost is the best point-forecast model by validation WAPE, while the order recommendations continue to use the LightGBM quantile forecasts.
+**For report section 4.1 Accomplishments:** XGBoost lowers test count-family WAPE by 31.4% against the same-day-last-week rule (59.09% to 40.56%). XGBoost is the selected point-forecast model (lowest validation WAPE under the pre-fixed rule), while the order recommendations continue to use the LightGBM quantile forecasts.
 
 ## 2026-12-12
 
