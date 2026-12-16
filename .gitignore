@@ -26,3 +26,6 @@ __pycache__/
 
 # local report prep (facts pack, WBS export, figures), never committed
 report_prep/
+
+# Streamlit secrets (API keys), never in Git
+.streamlit/secrets.toml
