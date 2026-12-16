@@ -101,7 +101,7 @@ def test_units_available_without_product_asks(orders):
 
 def test_simulated_orders_equal_recommend_orders(orders):
     item = int(orders["item_nbr"].iloc[3])
-    a = ask(f"What if item {item} had 7 units in stock?", orders)
+    a = ask(f"What if item {item} already had 7 units in stock?", orders)
     assert a.status == "ok"
     forecasts = orders[[c for c in OUTPUT_COLUMNS[:8]]]
     stock = orders[["date", "store_nbr", "item_nbr"]].copy()
@@ -131,7 +131,7 @@ def test_original_is_reproduced(orders):
 
 def test_only_intended_inputs_change(orders):
     eggs = item_of(orders, "EGGS")
-    a = ask("What if I had 12 eggs in stock?", orders)
+    a = ask("What if I already had 12 eggs in stock?", orders)
     c = a.simulation.comparison
     others = c[c["item_nbr"] != eggs]
     assert (others["stock_before"] == others["stock_after"]).all()
@@ -233,7 +233,7 @@ def counting_llm(payload):
 def test_rules_first_mode_llm_not_called(orders, monkeypatch):
     monkeypatch.setenv("RESTOCK_WHATIF_MODE", "rules_first")
     llm, calls = counting_llm(stock_raw("set", 99, "family", family="EGGS"))
-    a = ask("What if I had 12 eggs in stock?", orders, llm)
+    a = ask("What if I already had 12 eggs in stock?", orders, llm)
     assert a.status == "ok" and a.interpretation.source == "rules"
     assert row(a, item_of(orders, "EGGS"))["stock_after"] == 12
     assert not any("Q:" in c for c in calls)       # understanding step never reached the LLM
@@ -251,8 +251,8 @@ def test_rules_first_mode_unsupported_is_final(orders, monkeypatch):
 def test_default_mode_is_rules_first(orders, monkeypatch):
     monkeypatch.delenv("RESTOCK_WHATIF_MODE", raising=False)
     llm, calls = counting_llm(stock_raw("add", 12, "family", family="EGGS"))
-    a = ask("What if I had 12 eggs in stock?", orders, llm)
-    # the rules read "set stock to 12"; the LLM is not asked to read the question
+    a = ask("What if I already had 12 eggs in stock?", orders, llm)
+    # the rules read "set stock to 12" ("already"); the LLM is not asked to read the question
     assert a.status == "ok" and a.interpretation.source == "rules"
     assert a.interpretation.scenario.stock.action == "set"
     assert not any("Q:" in c for c in calls)
@@ -261,7 +261,7 @@ def test_default_mode_is_rules_first(orders, monkeypatch):
 def test_llm_first_reads_every_question(orders, monkeypatch):
     monkeypatch.setenv("RESTOCK_WHATIF_MODE", "llm_first")
     llm, calls = counting_llm(stock_raw("set", 12, "family", family="EGGS"))
-    a = ask("What if I had 12 eggs in stock?", orders, llm)
+    a = ask("What if I already had 12 eggs in stock?", orders, llm)
     assert a.status == "ok" and a.interpretation.source == "llm"
     assert any("Q:" in c for c in calls)
     assert row(a, item_of(orders, "EGGS"))["stock_after"] == 12
@@ -270,7 +270,7 @@ def test_llm_first_reads_every_question(orders, monkeypatch):
 def test_llm_first_disagreement_asks_the_user(orders, monkeypatch):
     # LLM: add 12; rules: set 12 -> two valid readings: ask, never pick one (Raghad, PR #52 review 2)
     monkeypatch.setenv("RESTOCK_WHATIF_MODE", "llm_first")
-    a = ask("What if I had 12 eggs in stock?", orders, fake_llm(stock_raw("add", 12, "family", family="EGGS")))
+    a = ask("What if I already had 12 eggs in stock?", orders, fake_llm(stock_raw("add", 12, "family", family="EGGS")))
     assert a.status == "clarify" and a.simulation is None
     assert "two ways" in a.message and "Set stock" in a.message and "Add 12" in a.message
 
@@ -635,13 +635,13 @@ def test_api_backend_reads_question_and_caches(orders, monkeypatch):
     url, calls, stop = start_stub_server(handler)
     try:
         llm = OpenAICompatibleLLM(url, "test-key", "test-model", name="stub")
-        a = ask("What if I had 12 eggs in stock?", orders, llm)
+        a = ask("What if I already had 12 eggs in stock?", orders, llm)
         assert a.status == "ok" and a.interpretation.source == "llm" and a.explanation_source == "llm"
         assert calls[0]["path"] == "/chat/completions" and calls[0]["auth"] == "Bearer test-key"
         # Colab Dec 15: Groq/Cloudflare refuses Python's default User-Agent (HTTP 403, error 1010)
         assert calls[0]["agent"] == "restockai-whatif/1.0"
         n = len(calls)
-        ask("What if I had 12 eggs in stock?", orders, llm)          # same question again
+        ask("What if I already had 12 eggs in stock?", orders, llm)          # same question again
         assert len(calls) == n                                          # answered from the cache
         assert len(a.sent_to_llm) == 2                                  # reading + explanation
     finally:
@@ -656,7 +656,7 @@ def test_api_errors_fall_back_to_rules(orders, status, monkeypatch):
     monkeypatch.setattr(llm_mod.time, "sleep", lambda s: None)        # 429 retries without waiting
     url, calls, stop = start_stub_server(lambda body: (status, {"error": "no"}))
     try:
-        a = ask("What if I had 12 eggs in stock?", orders, OpenAICompatibleLLM(url, "k", "m", name="stub"))
+        a = ask("What if I already had 12 eggs in stock?", orders, OpenAICompatibleLLM(url, "k", "m", name="stub"))
         assert a.status == "ok" and a.interpretation.source == "rules" and a.explanation_source == "template"
         assert f"HTTP {status}" in a.interpretation.llm_error
         assert '"error": "no"' in a.interpretation.llm_error          # provider's text is shown
@@ -683,7 +683,7 @@ def test_only_question_and_names_are_sent(orders):
         if "Q:" in user:
             return json.dumps(stock_raw("set", 30, "family", family="EGGS"))
         return "Item {item}: order {order_before} becomes {order_after}."
-    a = ask("What if I had 30 eggs?", orders, CallableLLM(fn))
+    a = ask("What if I already had 30 eggs?", orders, CallableLLM(fn))
     sent = " ".join(m["system"] + " " + m["user"] for m in a.sent_to_llm)
     import re
     without_placeholders = re.sub(r"\{[a-z0-9_]+\}", " ", sent)          # "{q50}" is a name, not a number
@@ -795,3 +795,53 @@ def test_external_service_is_disclosed_on_the_page(monkeypatch):
         demo = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "whatif", "demo_app.py")
         at = AppTest.from_file(demo, default_timeout=60).run()
     assert any("external service" in c.value for c in at.caption)
+
+
+# ---------------------------------------------------------------------------
+# set N or add N (Raghad, PR #52 review 2): "What if I had 12 eggs in stock?" must ask, in the
+# default rules_first mode, with and without an LLM, and never run a scenario
+# ---------------------------------------------------------------------------
+
+def test_had_12_eggs_asks_set_or_add_without_llm(orders, monkeypatch):
+    monkeypatch.delenv("RESTOCK_WHATIF_MODE", raising=False)          # default: rules_first
+    a = ask("What if I had 12 eggs in stock?", orders)                 # no LLM
+    assert a.status == "clarify" and a.simulation is None and a.interpretation.scenario is None
+    assert "set to 12" in a.message and "add 12" in a.message
+
+
+@pytest.mark.parametrize("mode", ["rules_first", "llm_first"])
+@pytest.mark.parametrize("reading", ["set", "add"])
+def test_had_12_eggs_llm_cannot_pick_set_or_add(orders, monkeypatch, mode, reading):
+    monkeypatch.setenv("RESTOCK_WHATIF_MODE", mode)
+    llm, calls = counting_llm(stock_raw(reading, 12, "family", family="EGGS"))
+    a = ask("What if I had 12 eggs in stock?", orders, llm)
+    assert a.status == "clarify" and a.simulation is None
+    assert "set to 12" in a.message and "add 12" in a.message
+    assert not any("Q:" in c for c in calls)                          # the LLM is not asked to choose
+
+
+@pytest.mark.parametrize("question, action, amount", [
+    ("Set the stock of eggs to 12", "set", 12),
+    ("What if I increase my current stock of eggs from 10 to 12 units?", "set", 12),
+    ("What if I already had 12 eggs in stock?", "set", 12),
+    ("What if I only have 12 eggs left?", "set", 12),
+    ("Add 12 eggs", "add", 12),
+    ("What if I had 12 more eggs?", "add", 12),
+    ("What if eggs had zero stock?", "set", 0),
+])
+def test_clear_stock_wording_is_not_asked(orders, question, action, amount):
+    a = ask(question, orders)
+    assert a.status == "ok", a.message
+    assert a.interpretation.scenario.stock.action == action
+    assert a.interpretation.scenario.stock.amount == amount
+
+
+def test_set_or_add_is_asked_after_the_item_is_picked(orders):
+    from src.whatif.simulator import ask_for_item
+    group = orders.groupby("family", observed=True)["item_nbr"].nunique()
+    family = group[group > 1].index[0]
+    word = {"GROCERY I": "grocery i", "BREAD/BAKERY": "bread/bakery"}.get(family, family.lower())
+    first = ask(f"What if I had 12 units of {word}?", orders)
+    assert first.status == "clarify" and first.interpretation.choices      # which item?
+    second = ask_for_item(first.interpretation, first.interpretation.choices[0], orders)
+    assert second.status == "clarify" and "add 12" in second.message and second.simulation is None

@@ -19,7 +19,8 @@ CASES = [
     ("What if I start tomorrow with zero stock?", "ok", "Set stock of every product to 0."),
     ("What if I change the inventory policy?", "clarify", None),
     ("How would my recommended order change if I had 20 units available?", "clarify", None),
-    ("What if item 100100 had 20 units available?", "ok", "Set stock of item 100100 (DAIRY) to 20."),
+    ("What if item 100100 had 20 units available?", "clarify", None),   # set 20 or add 20? (review 2)
+    ("What if item 100100 already had 20 units available?", "ok", "Set stock of item 100100 (DAIRY) to 20."),
     ("What if I had 20 units of dairy?", "clarify", None),
     ("Use the high demand estimate for perishable products", "ok",
      "Order perishable products against the high demand estimate."),

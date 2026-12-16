@@ -193,6 +193,12 @@ def validate_raw(raw, orders, source="rules"):
     scenario = Scenario(stock=stock, policy=policy)
     if scenario.is_empty():
         return clarify("What would you like to change? " + SUPPORTED_TEXT, raw, source, warnings)
+    if stock is not None and stock_raw.get("ask_set_or_add"):
+        # two valid readings (set N / add N): the user decides (Raghad, PR #52 review 2)
+        n = f"{stock.amount:g}"
+        what = describe(Scenario(stock=stock, policy={}), orders).replace("Set stock of ", "").replace(f" to {n}.", "")
+        return clarify(f"Do you mean the stock of {what} becomes {n} (set to {n}), or {n} more than now "
+                       f"(add {n})? Please ask again with 'set the stock to {n}' or 'add {n}'.", raw, source, warnings)
     return Interpretation("ok", scenario, "", source, warnings, raw=raw)
 
 

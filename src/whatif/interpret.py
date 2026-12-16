@@ -50,7 +50,9 @@ Rules:
 - Never invent numbers. Every number you return must appear in the question (0 only for zero/no stock).
 - If only the policy changes, stock_change is null. If only stock changes, policy_change is null.
 - A policy change applies only to the group the question names; the other group stays null.
-  Use both groups only if the question says all products / everything / both.
+  Use both groups only if the question says all products / everything / the whole store / both groups.
+  "all perishable products" means perishable only. If no group is named, intent "unclear".
+- "I had 12" without "set to", "already", "only" or "more" can mean set 12 or add 12: intent "unclear".
 - Use "unsupported" only for prices, promotions, forecast or demand changes and other topics listed above.
   A question about stock or the ordering basis that misses a detail is "unclear", not "unsupported"."""
 
@@ -79,7 +81,7 @@ EXAMPLES = [
      {"intent": "whatif", "stock_change": {"action": "add", "amount": 5, "target": "family", "item_nbr": None,
                                            "family": "EGGS", "stated_current": None},
       "policy_change": None, "reason": ""}),
-    ("What if item 103665 had 20 units available?",
+    ("What if item 103665 already had 20 units available?",
      {"intent": "whatif", "stock_change": {"action": "set", "amount": 20, "target": "item", "item_nbr": 103665,
                                            "family": None, "stated_current": None},
       "policy_change": None, "reason": ""}),
@@ -218,6 +220,11 @@ def interpret(question, orders, llm=None, mode=None):
 
     by_rules = interpret_with_rules(question, orders)
     if llm is None:
+        return by_rules
+    stock_raw = (by_rules.raw or {}).get("stock_change") if isinstance(by_rules.raw, dict) else None
+    if isinstance(stock_raw, dict) and stock_raw.get(rules.ASK_SET_OR_ADD):
+        # set N or add N: the user decides, in every mode; the LLM is not asked to pick one
+        # (Raghad, PR #52 review 2)
         return by_rules
     mode = mode if mode in MODES else current_mode()
 

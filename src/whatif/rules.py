@@ -209,6 +209,9 @@ def parse_policy(text):
     return "no_group"                                         # ask: which products?
 
 
+ASK_SET_OR_ADD = "ask_set_or_add"   # marks a stock change that could mean set N or add N
+
+
 def parse_stock(text, orders):
     """stock_change dict, "unclear", or None if the question is not about stock."""
     item_ids = {int(i) for i in orders["item_nbr"]}
@@ -239,17 +242,28 @@ def parse_stock(text, orders):
     to_value = re.search(r"\b(?:to|have|had|with|of|at|is|be|start\w*\s+with)\s+" + NUMBER, text) \
         or re.search(NUMBER + r"\s*(?:units?|kg)?\s+(?:available|on hand|in stock|left)\b", text)
 
+    # "had 12 in stock" can mean "the stock is 12" (set) or "12 more" (add). Unless the wording
+    # says which, the scenario is marked and the user is asked after the product checks
+    # (Raghad, PR #52 review 2: never pick one of two readings silently).
+    explicit_set = re.search(r"\bto\s+" + NUMBER, text) or re.search(
+        r"\b(already|only|exactly|in total|total of|currently|still|now|just)\b|\b(?:is|be|at)\s+" + NUMBER, text)
+
     if remove and not to_value:
         return {**base, "action": "remove", "amount": float(remove.group(1))}, note
     if add and not re.search(r"\bto\s+" + NUMBER, text):
         return {**base, "action": "add", "amount": float(add.group(1))}, note
     if to_value:
-        return {**base, "action": "set", "amount": float(to_value.group(1))}, note
-    if is_zero:
-        return {**base, "action": "set", "amount": 0.0}, note
-    if len(numbers) == 1:
-        return {**base, "action": "set", "amount": numbers[0]}, note
-    return "unclear", note
+        amount = float(to_value.group(1))
+    elif is_zero:
+        amount = 0.0
+    elif len(numbers) == 1:
+        amount = numbers[0]
+    else:
+        return "unclear", note
+    change = {**base, "action": "set", "amount": amount}
+    if amount > 0 and not explicit_set:                   # 0 is never ambiguous: adding 0 changes nothing
+        change[ASK_SET_OR_ADD] = True
+    return change, note
 
 
 def parse(question, orders):

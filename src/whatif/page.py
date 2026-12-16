@@ -206,7 +206,7 @@ def render(orders, title="Ask a What-If question", key="askwi"):
 
     with st.form(f"{key}_form", border=False):
         question = st.text_input("Your question", key=question_key, max_chars=500,
-                                 placeholder="e.g. What if I had 20 units of item 103665?")
+                                 placeholder="e.g. What if I set the stock of item 103665 to 20?")
         submitted = st.form_submit_button("Simulate", icon=":material/play_arrow:", type="primary")
 
     if submitted and question.strip():
