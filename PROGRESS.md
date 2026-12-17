@@ -20,7 +20,7 @@ Newest first. Each entry: done, decisions, open issues.
 - (i) Pagination is display only (25 rows per page by default); What-If edits are keyed by item ID and survive page changes.
 - (j) No public deployment: Raghad's Kaggle check does not allow uploading the real table to a host. Local run plus screen recording is the demo.
 - (k) Work done on `zahraa/t20-app` instead of `fatima/t20-app`.
-- (l) Theme colours changed from the brief's purple to navy and emerald: pending team approval. The official purple logo files are unchanged; navy copies are used in the app.
+- (l) Theme colours changed from the brief's purple to navy and emerald: pending team approval. The official purple logo files (`app/assets/logo.svg`, `app/assets/favicon.png`) are not edited, but they are new files added by this PR (they were not in the repository before) and the app no longer loads them. The navy copies (`app/assets/logo_navy.svg`, `app/assets/favicon_navy.png`) are also new files and are the ones the app uses.
 
 **Open:**
 - Public deployment blocked by the data restriction; the recording is the backup demo.
