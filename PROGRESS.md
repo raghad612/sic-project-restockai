@@ -33,6 +33,124 @@ Newest first. Each entry: done, decisions, open issues.
 **What did not work:**
 - No blocking problems.
 
+## 2026-12-15 — T14 final model comparison (Issue #49)
+
+**Status:** Done
+
+**Done:** Final comparison of seasonal naive, LightGBM, XGBoost, MLP v1 and MLP v2 from saved predictions, notebook notebooks/11_model_comparison_t14.ipynb, branch raghad/t14-comparison. Owners: Raghad and Ali; reviewer Ali. No training and no new predictions. Integrity: 374,738 identical unique keys and targets in all five files; no missing, infinite or negative predictions; validation 142,411 and test 232,327 rows (count families 101,562 and 165,512). Re-scored with src/evaluate.py: saved metrics reproduced (largest difference 7.1e-15 WAPE); independent numpy WAPE check passed. New files in restockai-work/outputs: model_comparison_overall_v1.csv (5 rows), model_comparison_by_family_v1.csv (155 rows), model_comparison_v1.png; three rows added to DATA.md. Results in notes/results.md.
+
+**Decisions:**
+- (a) Rule fixed in the Issue: best point model = lowest validation count-family WAPE; test is reported, never used to choose.
+- (b) Validation count-family WAPE: XGBoost 40.7208, LightGBM 40.9917, MLP v2 41.1178, MLP v1 42.1239, naive 59.2370. Test: 40.5558, 41.6618, 43.1126, 45.9783, 59.0879. XGBoost has the lowest test WAPE in 12 of 14 families (MLP v2 wins HOME CARE and LIQUOR,WINE,BEER).
+- (c) The quantile and order layer (T11, T19) stays on LightGBM; nothing was retrained after the freeze.
+- (d) No mean/SD over seeds and no significance claim.
+
+**Open:**
+- One seed per model; the seed noise of the tree models was not measured. The XGBoost lead over LightGBM (0.27 validation points) is small, and LightGBM reached its 1,500-tree cap.
+- MLP v2 validation predictions come from the D_valpred rerun (41.12), not the official tuning run (41.27).
+- Validation is not fully fresh (item selection and EDA used data to 2017-04-30).
+- Only LightGBM has quantile models, so interval quality is not compared across models.
+
+**What did not work:** nothing failed in T14. Deeper MLPs and the extra MLP seed already failed in T18 (see that entry).
+
+**For report section 3.3 Modeling:** Five point models were compared on identical rows. By validation count-family WAPE, XGBoost is first (40.72%), followed by LightGBM (40.99%), the tuned MLP (41.12%), the first MLP (42.12%) and the seasonal naive baseline (59.24%). The test order is the same (40.56%, 41.66%, 43.11%, 45.98%, 59.09%). The tree models beat the MLPs in most families, and tuning improved the MLP by 2.9 test points without closing the gap. The differences between the three best models are small and come from single runs.
+
+**For report section 3.5 Testing and Improvements:** The comparison used only saved predictions, matched keys and targets across all models, and re-scored with the shared evaluate.py. The saved metrics were reproduced to 1e-14.
+
+**For report section 4.1 Accomplishments:** XGBoost lowers test count-family WAPE by 31.4% against the same-day-last-week rule (59.09% to 40.56%). XGBoost is the selected point-forecast model (lowest validation WAPE under the pre-fixed rule), while the order recommendations continue to use the LightGBM quantile forecasts.
+## 2026-12-15 — What-If Scenario Simulator, Level 1 (PR #52, T22 Issue #55)
+
+**Status:** Done. PR #52 merged into `main` on Dec 16 (merge commit b438393; branch `nour/whatif-llm` at 5eb83e4), closes Issue #55 (T22). Raghad's reviews 1 (Dec 15) and 2 (Dec 16) addressed and accepted.
+
+**Done:** Natural-language What-If simulator for inventory scenarios (owner: Nour). A manager types a question; the built-in rules read it into a fixed JSON scenario, and an optional LLM reads it only when the rules cannot; Python checks it (grounding in the question, item/group/number validation); T19 `recommend_orders` recalculates the original and the simulated orders; the page shows both side by side; with an LLM configured, the LLM writes the explanation and Python inserts every number (otherwise the template). Default demo: rules only, no external API. New files only: `src/whatif/` (schema, rules, llm, interpret, engine, narrate, simulator, page, demo_app, check_llm), `tests/test_whatif.py`, `notebooks/12_whatif_llm_nour.ipynb` (outputs cleared, no writes), `notes/whatif.md`, `requirements-whatif.txt`, and this entry (the earlier `notes/whatif_t20_integration.patch` was removed in review 2). `python -m pytest tests/ -q`: **204 passed** (79 T19 + 125 new). Integration: see "Integration status" below.
+
+**Decisions:**
+- (a) Scope Level 1 only: stock on hand (set / add / remove for one item, a product group only when set to zero, or all products only to zero) and the ordering basis (low / expected / high = q10 / q50 / q90) per perishable group. Prices, promotions, forecast changes and retraining are rejected.
+- (b) Every order quantity comes from `src.decision.recommend_orders`. The LLM never calculates. The original is recomputed and must equal the saved `order_qty`, otherwise the comparison is refused; q10, q50 and q90 are checked identical in the saved, original and simulated tables; the input table is never modified.
+- (c) Rules first (`RESTOCK_WHATIF_MODE=rules_first`, default since Raghad's review 2): the rules read every question; the LLM is consulted only when the rules cannot read it. An LLM reading is used only if every number, item number, ordering level and product group it returns is named in the question and the scenario validates. If the rules and the LLM read two different valid scenarios, the app asks the user. Stock wording that can mean "set N" or "add N" ("What if I had 12 eggs in stock?") always asks the user, with or without an LLM and in both modes; the LLM is never asked to choose. A price, promotion or forecast question is never simulated. `llm_first` remains available for comparison runs, with the same checks.
+- (d) One stock value is never copied to several items: the app asks "which item?" and offers a pick list.
+- (e) No paid API. Default demo configuration: no LLM (rules and template answer every question; no external API needed). Optional: Groq free tier (external), `Qwen/Qwen2.5-3B-Instruct` via transformers on Colab (optional 4-bit), or Ollama.
+- (f) LLM explanations need the key placeholders (item, original and new order; for several products any 2 counts), no own digits, no banned claim words, direction words about the order that match the real change, at most 90 words; otherwise the template. A rejected text is shown under Technical details.
+- (g) No existing file edited apart from this entry and one `.gitignore` line (`.streamlit/secrets.toml`); independent of T21 (`src/explain.py` is not imported). The T20 hookup is Zahraa's (start-page toggle, guarded import and render, `zahraa/t20-app`); the patch file was removed.
+
+- (h) Product-group words (Raghad's review): matched against all 33 Favorita families; a word that fits several families ("grocery", "cleaner", "detergent", "soap", "cheese", "drink", "shampoo") or a question naming two groups asks for clarification instead of choosing; the LLM may not resolve such a word either.
+- (i) Groq free tier as an optional hosted backend (Raghad's review): key only in Streamlit secrets or the environment, rules fallback on any error (missing key, 401, 429, timeout), identical requests cached, every request shown under Technical details. What is sent: the question, product-group names and item numbers, prompt rules and the explanation template with placeholders; no forecasts, sales, stock or order quantities.
+- (j) Notebook renamed from 11 to 12 (notebook 11 is T14).
+- (l) Raghad's review 2: "all"/"every" alone no longer mean both product groups ("all perishable products" = perishables only); only whole-store phrases ("all products", "everything", "the whole store", "both groups") do; "Use the high estimate" with no group asks. Same rule in the rules and the LLM grounding; labelled questions now 26 (rules 26 of 26).
+- (m) While Groq is on, the page shows an "external service" notice: the question and the product-group names and item numbers of the store/date are sent; no forecasts, stock, orders or sales.
+- (n) T21 in the app: template explanations only (the optional `explanation` column of `orders_v1_explained.parquet`, shown as "Saved note"); no live LLM rewording in Recommended Orders (2 of 20 rewrites passed the manual review).
+- (k) Colab checks for the review (Dec 15): the family list matches `items_v1.parquet` exactly (33 of 33); Groq (`openai/gpt-oss-20b`, free tier) matched 22 of 22, read 12 of 22 questions and wrote 10 of 12 explanations in 27 requests. Two fixes were needed: a named User-Agent (Cloudflare refused Python's default with HTTP 403, error 1010) and waiting/retrying on HTTP 429 (free per-minute limit).
+
+**Integration status:**
+- Done: combined test of T20 (`zahraa/t20-app` a6a0d82) + What-If + T21 in a throwaway branch: 247 tests on Dec 16 before review 2, 277 after; the page ran in the T20 app on the real table (store 11, 2017-07-31) with rules only and with Groq.
+- Remaining (not What-If code): merge T20 (PR #54), which adds the "Ask What-If" page through Zahraa's start-page toggle; suggested for T20: preselect "No language model". After the T20 and T21 (PR #51) merges: run `python -m pytest tests/ -q` on `main`, check the page, record the demo (rules only).
+
+**Open (known limits):**
+- A free hosted app (Streamlit Community Cloud, Replit) has no GPU and too little memory for a local model; with a Groq key in its secrets it uses Groq, otherwise the rules. The app is not deployed (demo recorded locally).
+- All T19 DEMO assumptions (policy, zero stock, rounding, timing) apply to every simulated result; with DEMO zero stock, "zero stock" scenarios change nothing.
+- The data has item numbers and product groups, not product names.
+
+**What did not work:**
+- Run 1 (LLM first, numbers-only grounding, Qwen2.5-1.5B): 9 of 16 labelled questions; the LLM invented a policy for "change the inventory policy", changed both groups when only perishables were named, and answered "unsupported" for valid questions. Fixed by grounding ordering levels and product groups, the rules backstop and more examples.
+- Run 2 (rules first, 1.5B): safe (22 of 22) but the LLM answer was used 0 times. Replaced by LLM-first with the 3B model on Dec 15; back to rules first as the default on Dec 16 (review 2), because two valid readings could disagree and safety comes first.
+- Local Mac Python is 3.9.6, too old for the pinned numpy; tests were run on Colab instead.
+- Opening the notebook straight from GitHub could not mount Drive ("credential propagation was unsuccessful"); a copy saved in Drive works.
+- The first notebook section 7 waited forever for the tunnel link; it now reports each step and stops after 60 s.
+
+**For report section 2.4 System Design / 3.3 Modeling / 3.5 Testing:** A What-If simulator lets a manager ask in plain English how a different stock on hand or ordering basis would change the recommended orders. Built-in rules read the question into a fixed JSON scenario; an optional LLM (Groq gpt-oss-20b or a local Qwen2.5-3B-Instruct) reads questions the rules cannot and writes the explanation, and disagreements are put back to the user; Python checks every value against the question and the data, and the T19 decision layer calculates every order quantity. On 22 labelled questions (SAMPLE data) the system matched 22 of 22. With a local Qwen2.5-3B on a Colab T4 the LLM read 13 of 22 questions and wrote 4 of 12 explanations; through Groq's free API (gpt-oss-20b, no GPU) it read 12 of 22 and wrote 10 of 12; rejected LLM outputs (an invented amount, a wrong direction) were replaced by the rules or the template. On the real T19 output (374,738 rows, 12 stores, 148 dates) all 1,776 store/date slices reproduce the saved `order_qty` exactly through the simulator. 204 unit tests pass, including four deliberately bad fake LLMs that change none of the labelled answers in either mode. Simulated results use the T19 demonstration policy and are not measured outcomes.
+
+## 2026-12-15 — T21 Stage 2: LLM rewording on a small sample (Issue #50)
+
+**Status:** Done (run and manual review complete). PR #51 ready for review after the Dec 16 sync with `main`.
+
+**Done:** Stage 2 (Leen) on branch `nour/t21-explain` at commit 1cee58a, in Colab on a Tesla T4 (106 tests passed). First inference with `Qwen/Qwen2.5-1.5B-Instruct` (Apache 2.0): load 69.6 s including the first download, 18.8 tokens/s, peak GPU memory 3.11 of 15.6 GB. Then 20 rows (store 11, 2017-07-31; 10 perishable, 10 non-perishable) were reworded and checked with `validate`: 3 accepted, 17 kept the template. Review sheet `t21_rewrites_v1.csv` saved in restockai-work/outputs. Details, prompt and per-row results are in `notes/explanations.md`.
+
+**Decisions:**
+- (a) `src/explain.py` and `validate` were not changed to let more rewrites pass.
+- (b) The model receives only the template with placeholders, never the row's numbers or family name.
+- (c) Sampling (temperature 0.7, seed 42), because there are only two templates.
+
+**Open:**
+- Manual review done (Nour, Dec 15): of the 3 rewrites that passed `validate`, 2 accepted and 1 rejected by hand (row 372585: adds "units", which is not an allowed fact, and presents DEMO zero stock as real). Final: 2 of 20 LLM rewrites used.
+- Dec 16 (Nour, for PR #51): branch synced with `main` (What-If PR #52 merged; PROGRESS.md conflict only, both kept); notebook renamed `10_explain_llm_leen.ipynb` → `13_explain_llm_leen.ipynb` (10 is taken on `main`); `tests/test_explain_t20.py` added (3 tests: the explained table loads in T20 with the 12 T19 columns identical; T20 still works without it; an accepted rewrite reaches T20 and an invalid one falls back to the template; skipped until T20 is on the branch). `python -m pytest tests/ -q`: 231 passed, 1 skipped on this branch (79 T19 + 27 T21 + 125 What-If); 280 passed with `zahraa/t20-app` merged in a throwaway branch.
+- The store and date were not matched to the T20 demo.
+- `orders_v1_explained.parquet` holds template text only; the 2 accepted rewrites are only in `t21_rewrites_v1.csv`. Final approach (Dec 16): the app keeps the template output; no live LLM rewording in Recommended Orders (Raghad, What-If review 2).
+- The run's notebook is `notebooks/13_explain_llm_leen.ipynb` (outputs cleared; renamed from `10_explain_llm_leen.ipynb` on Dec 16 because 10 is taken on `main`); the first-inference figures come from a separate single cell that is not in the repo.
+
+**What did not work:** The first inference lost 4 of the 6 placeholders and the phrase "Demonstration policy". A stricter prompt that names each placeholder still gave only 3 of 20 valid rewrites: 15 lost placeholders (usually `{family}`, or q10/q50/q90 written without braces) and 11 lost a required phrase.
+
+**For report section 3.3 Modeling / 3.4:** An open-weight LLM (Qwen2.5-1.5B-Instruct) was tried as an optional rewording step on 20 recommendation explanations, offline in Colab. It received only the template with placeholders, and a rewrite was used only if it passed the same validator as the template. 3 of 20 rewrites passed `validate` and 2 of 20 also passed manual review; the other 18 fell back to the template, mostly because the model dropped placeholders or required wording. The explanations for the full table remain template-based, and Python supplies every fact and number. No savings, waste or accuracy claims are made.
+
+## 2026-12-14 — T21 LLM-assisted recommendation explanations (Issue #50)
+
+**Status:** Done (Stage 1; Stage 2 done, see the entry above)
+
+**Done:** Stage 1 (Nour) on branch `nour/t21-explain`. Verified the merged T19 schema in `src/decision.py` and `orders_v1.parquet`: 12 columns, 374,738 rows, `rule_used` nonperishable_q90 232,120 rows and perishable_q50 142,618 rows, `stock_source` demo_zero on every row. `src/explain.py`: `build_template(row)`, `fill(template, row)` and `validate(text, row)` (commit fc1f95d); `choose_text(row, rewrite=None)`, `add_explanations(orders, rewrites=None)` and `save_explained(out, path, overwrite=False)` (commit 217c57d). `tests/test_explain.py` (commit 8946807): 3 fixed rows with expected text; an invented number, each banned example word and each missing placeholder fail validation; a table without the column still works; the original 12 columns are unchanged; plus unknown placeholder, too long, wrong-rule wording, LLM rewrite used only when valid, wrong columns and no-overwrite cases. `python -m pytest tests/ -q`: 106 passed (79 T19 + 27 T21). Full run in Colab on commit 217c57d: `orders_v1_explained.parquet` (374,738 × 13) saved in restockai-work/outputs and reloaded; the 12 original columns are identical to `orders_v1.parquet` (`assert_frame_equal`); 0 missing explanations; max 35 words; 81.6 s.
+
+**Decisions:**
+- (a) Facts come only from q10, q50, q90, stock_on_hand, rule_used, order_qty, family and perishable. One template per `rule_used` value; an unknown rule raises ValueError instead of guessing.
+- (b) The text says "low / middle / high estimate" instead of "q10 / q50 / q90", because labels containing digits would break the "no digits of its own" rule.
+- (c) Number display only: whole numbers plain (21), others with 1 decimal (11.9; 1.25 shows as 1.2). Table values are never changed.
+- (d) Rounding is not mentioned, because it is not an allowed fact. `stock_source` is not mentioned; stock is shown as its number.
+- (e) `validate(text, row)` returns a list of problems (empty = accepted) and checks text that still has placeholders: all 6 placeholders present, no unknown placeholders or stray braces, no digits outside placeholders, no banned claim words (issue examples plus variants, SHAP and driver), at most 50 words after filling. It also requires the DEMO wording ("demonstration policy"; for perishable rows "median approximation", "not a calibrated median") and rejects wrong-rule wording, so an LLM cannot swap high and middle. Posted on #50 for confirmation.
+- (f) `choose_text` uses an LLM rewrite only if it passes `validate`; otherwise the template is used. The template is validated too, so a broken template cannot be saved.
+- (g) `save_explained` refuses to overwrite unless `overwrite=True` and checks the exact 13 columns (same pattern as `save_orders`).
+- (h) src/config.py was not edited. Paths used in Colab: input `restockai-work/outputs/orders_v1.parquet`, output `restockai-work/outputs/orders_v1_explained.parquet`.
+
+**Open:**
+- Decisions (b) to (e) are waiting for Raghad's confirmation on #50.
+- Stage 2 (Leen): done on Dec 15, see the entry above.
+- Integration check: done on Dec 16. T20 shows the `explanation` column as "Saved note" (Colab, real table, store 11, 2017-07-31) and `tests/test_explain_t20.py` checks the load with the 12 T19 columns unchanged.
+- The banned-word list is a fixed word list; it cannot catch every unsupported claim an LLM might phrase differently.
+- Stage 1 explanations are template-based and must not be called GenAI in the report. Stage 2 (LLM rewording) is reported as an experiment: 2 of 20 rewrites accepted.
+
+**What did not work:**
+- Running the tests locally: the Mac's built-in Python 3.9 cannot install the pinned `numpy==2.4.6` and `pandas==2.2.3` (they need Python 3.11+), and Homebrew `python@3.12` failed to build on Intel macOS (Tier 3, mpdecimal compile error). Tests and the full run were done in Colab on the pushed branch instead, so the tested code is the committed code.
+- Re-running the clone cell while Colab's working directory was inside the deleted repo folder broke `git clone`; fixed by `%cd /content` before `rm -rf`.
+- A long paste into VS Code was cut off once, and one file was saved into a nested `tests/tests/` folder; both were caught by checking line counts and `git status` before committing.
+
+**For report section 3.3 Modeling / 3.4:** A template-based explanation layer (`src/explain.py`) adds a plain-language `explanation` column to each recommended order. Python supplies every fact and number (the forecast range q10/q50/q90, stock on hand, the DEMO rule and the order quantity); one fixed template per rule turns them into one sentence, for example: "Demonstration policy: GROCERY I is non-perishable, so the order follows the high estimate. Forecast range: low 4.0, middle 11.9, high 20.4. Stock on hand: 0. Recommended order: 21." Every text is checked by `validate()` (all placeholders present, no digits of its own, no banned claim words, at most 50 words, DEMO wording kept). All 374,738 rows were explained (max 35 words) and the original 12 columns are unchanged. Stage 1 explanations are template-based and not generated by an LLM; the Stage 2 open-weight LLM rewording result will be added by Leen. No savings, waste or accuracy claims are made.
+
 ## 2026-12-12
 
 **Done:** T18 MLP tuning (Issue #41), branch `raghad/t18-mlp-tuning`. Owners: Raghad (lead; `src/dl_tune.py`, decision rule, reviews) and Ali (code inspection, optional `seed` and `max_epochs` arguments, configs D-G and v2 paths, `src/dl_log.py`, `TimeLimit` flag, smoke test, tuning runs, `src/dl_final.py`). Validation-only tuning of five configurations (C_ref, D, E, F, G) with seed 42 in one T4 session, then D with seeds 43 and 44. All attempts completed on their first attempt (no failed or stopped attempts, no reruns). Smoke test (task 7, scratch log, 1 epoch, seeds 42 and 43) passed the gate (task 8). Path A (winner D): one-time run of `dl_final.refit_and_test_once()` (commit 131a03b): validation-prediction run D_valpred_attempt1, then refit D_refit_attempt1 (D, seed 42, exactly 9 epochs), test predicted and scored once. Files in restockai-work/outputs: `dl_predictions_v2.parquet` (374,738 rows), `dl_metrics_v2.csv` (31 rows), `dl_model_v2.keras`, `dl_history_v2.png`, `dl_run_log_v2.csv` (8 rows), `dl_finalization_log_v2.csv` (1 row); six rows added to DATA.md. v1 files unchanged. Re-scored with `src/evaluate.py` from the saved predictions: same 31 rows and order as the metrics file, largest difference 3.6e-15 in MAE and 7.1e-15 in WAPE. Documented in `notes/results-dl.md` section 12. Count-family WAPE of MLP v2 (D): validation 41.1178% (from D_valpred_attempt1), test 43.1126%; MAE validation 10.0735, test 10.5447. Training minutes: 10.07 of the 60-minute tuning budget (tuning attempts and the validation-prediction run); the refit took 0.83 minutes and is not in the budget.
