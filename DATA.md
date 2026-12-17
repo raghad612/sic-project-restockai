@@ -51,5 +51,6 @@ Do not paste Drive links here, because this repo is public. The leader shares th
 | model_comparison_overall_v1.csv (5 rows, 12 columns; overall comparison of seasonal naive, LightGBM, XGBoost, MLP v1 and MLP v2, validation and test) | restockai-work/outputs | Raghad | notebooks/11_model_comparison_t14.ipynb | 2026-12-13 |
 | model_comparison_by_family_v1.csv (155 rows, 7 columns; per-family comparison of the five point models) | restockai-work/outputs | Raghad | notebooks/11_model_comparison_t14.ipynb | 2026-12-13 |
 | model_comparison_v1.png (chart of validation and test count-family WAPE per model) | restockai-work/outputs | Raghad | notebooks/11_model_comparison_t14.ipynb | 2026-12-13 |
+| t20_demo_recording.mp4 (screen recording of the local app run on the real orders_v1.parquet, 151 s; backup demo. The recording was made with PR #52 available, so it also shows the optional Ask What-If page. PR #52 is a separate pull request (now merged into main) and is not part of PR #54, which contains only the manual What-If planner) | restockai-work/Demo Recording | Fatima and Zahraa | Local Streamlit run (app/streamlit_app.py), Snipping Tool | 2026-12-16 |
 
 T14 reuses saved predictions; it creates no new model predictions.

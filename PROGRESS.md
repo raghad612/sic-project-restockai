@@ -2,6 +2,37 @@
 
 Newest first. Each entry: done, decisions, open issues.
 
+## 2026-12-15 — T20 application (Issue #45)
+
+**Status:** Done locally. Public deployment not done (data restriction).
+
+**Done:** Streamlit app on branch `zahraa/t20-app` (owners: Fatima and Zahraa). Stage A: application shell, start page and Recommended orders page; STUB table generated in code (seed 42, about 200 rows, 12-column T19 schema, labelled STUB; no data file committed). Stage B: What-if planner that builds a per-row stock table and calls the existing `recommend_orders` from `src/decision.py`. Stage C: the app ran locally on the real `orders_v1.parquet` (kept outside Git); a screen recording of the local run is saved in Drive and logged in DATA.md. Design: premium dashboard theme, pagination on both tables, browse button for the data file. `python -m pytest tests/test_app.py -q`: all pass, including the five acceptance checks. Notes: `notes/app.md`, `notes/redesign/README.md`.
+
+**Decisions:**
+- (a) Framework: Streamlit (Playbook default). It runs the existing Python and T19 code directly, with tables, inputs, upload and caching and no separate frontend; no strong reason to change was found.
+- (b) One loading function (`logic.load_orders`) filters by date and store before display; results cached and keyed on the file path and modification time.
+- (c) What-If changes only stock (per item, default 0) and the policy (q10/q50/q90 for perishable and for non-perishable). Forecasts go unchanged to `recommend_orders`; no decision logic is copied. A T19 ValueError is shown as a message.
+- (d) q10, q50 and q90 are display-formatted only and never changed.
+- (e) DEMO notice at the top of every page: demonstration policy, q50 median approximation (not calibrated), no savings or waste claims. Stock labelled assumed when `stock_source == demo_zero`.
+- (f) The explanation column is optional; the app works without it.
+- (g) Promotion scenarios out of scope (Issue #45).
+- (h) Start page replaces setting environment variables in the terminal: browse to the saved table or choose the STUB. A browsed file is copied to the computer's temporary folder, never into the repository.
+- (i) Pagination is display only (25 rows per page by default); What-If edits are keyed by item ID and survive page changes.
+- (j) No public deployment: Raghad's Kaggle check does not allow uploading the real table to a host. Local run plus screen recording is the demo.
+- (k) Work done on `zahraa/t20-app` instead of `fatima/t20-app`.
+- (l) Theme colours changed from the brief's purple to navy and emerald: pending team approval. The official purple logo files (`app/assets/logo.svg`, `app/assets/favicon.png`) are not edited, but they are new files added by this PR (they were not in the repository before) and the app no longer loads them. The navy copies (`app/assets/logo_navy.svg`, `app/assets/favicon_navy.png`) are also new files and are the ones the app uses.
+
+**Open:**
+- Public deployment blocked by the data restriction; the recording is the backup demo.
+- The five-point framework proposal was posted after the Dec 12 deadline, because the approach kept changing during the work as we tested what fit best.
+- The optional Ask What-If page (PR #52, Nour) is not part of this PR; its hookup can be added after both are merged.
+- What-If scenarios live in the browser session only. The app is desktop-first.
+
+**For report section 3.4 User Interface:** A Streamlit demonstration app. A start page lets the user choose the saved forecast table (or a clearly labelled STUB sample). "Recommended orders" shows, for a chosen store and order date, each item's demand range (Low/Expected/High = q10/q50/q90), the ordering basis and the suggested order, with summary tiles, search, filters and pagination. "What-if planner" lets the user enter stock per item and change the ordering basis for perishable and non-perishable items, then shows the order recomputed by the T19 `recommend_orders` function next to the original. The app reads precomputed outputs only: no model is trained or loaded, and forecasts are never changed. It uses a demonstration policy and assumed zero stock by default, and makes no savings or waste claims.
+
+**What did not work:**
+- No blocking problems.
+
 ## 2026-12-15 — T14 final model comparison (Issue #49)
 
 **Status:** Done

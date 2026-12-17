@@ -1,0 +1,49 @@
+# ReStock AI theme: premium fintech look (navy brand, emerald accent). Tokens: app/theme.py.
+[theme]
+base = "light"
+primaryColor = "#0B1F3A"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F7F8FA"
+textColor = "#0F172A"
+linkColor = "#0B1F3A"
+borderColor = "#E2E8F0"
+showWidgetBorder = true
+baseRadius = "10px"
+buttonRadius = "10px"
+font = "Inter, sans-serif"
+headingFont = "Inter, sans-serif"
+baseFontSize = 15
+dataframeBorderColor = "#E2E8F0"
+dataframeHeaderBackgroundColor = "#F7F8FA"
+redColor = "#B42318"
+greenColor = "#17713F"
+orangeColor = "#93560A"
+blueColor = "#175CD3"
+violetColor = "#1D3A66"
+
+# Inter (SIL Open Font License, app/static/fonts/OFL-LICENSE.txt), served by the app itself: no external font request.
+[[theme.fontFaces]]
+family = "Inter"
+url = "app/static/fonts/inter-latin-400-normal.woff2"
+weight = 400
+[[theme.fontFaces]]
+family = "Inter"
+url = "app/static/fonts/inter-latin-500-normal.woff2"
+weight = 500
+[[theme.fontFaces]]
+family = "Inter"
+url = "app/static/fonts/inter-latin-600-normal.woff2"
+weight = 600
+[[theme.fontFaces]]
+family = "Inter"
+url = "app/static/fonts/inter-latin-700-normal.woff2"
+weight = 700
+
+[server]
+enableStaticServing = true
+
+[client]
+toolbarMode = "minimal"
+
+[browser]
+gatherUsageStats = false
