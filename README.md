@@ -22,6 +22,8 @@ Test period: May to July 2017, products sold by count. WAPE is the total forecas
 
 ## The app (Streamlit, runs locally)
 
+▶ [Watch the demo on LinkedIn](https://lnkd.in/p/d8YMgb7h)
+
 - **Recommended orders:** forecast range, suggested order and a template-based explanation per product.
 - **What-if planner:** change the stock on hand and see the order update.
 - **Ask What-If (optional, GenAI):** type a stock question in plain English. Built-in rules read it first; a language model helps when they cannot, and can word the explanation. Order quantities are always calculated in Python, and the model's output is checked before it is used.
