@@ -47,7 +47,7 @@ pip install -r requirements.txt
 python -m streamlit run app/streamlit_app.py
 ```
 
-On the start page, choose **STUB sample data** (artificial data for trying the app). For a language model in Ask What-If, see [notes/whatif.md](notes/whatif.md).
+On the start page, choose **STUB sample data** (artificial data for trying the app). To try Ask What-If, turn on **Show the Ask What-If page** and set the language model to none (rules only). To use a language model instead, see [notes/whatif.md](notes/whatif.md).
 
 ## My role
 
