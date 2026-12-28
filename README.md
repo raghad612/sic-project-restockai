@@ -57,6 +57,6 @@ I'm Raghad, the team leader. I coordinated the work and reviewed pull requests, 
 
 ## More detail
 
-[Results](notes/results.md) · [App](notes/app.md) · [What-If](notes/whatif.md) · [Explanations](notes/explanations.md) · [Progress log](PROGRESS.md) · [Team](TEAM.md)
+[Results](notes/results.md) · [App](notes/app.md) · [What-If](notes/whatif.md) · [Explanations](notes/explanations.md) · [Progress log](docs/PROGRESS.md) · [Team](docs/TEAM.md)
 
 **Tech:** Python, pandas, LightGBM, XGBoost, TensorFlow/Keras, Streamlit, Google Colab.
